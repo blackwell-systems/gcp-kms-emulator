@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- The README is reorganized around a quick start that uses the published `ghcr.io` images, with the detailed reference moved to `docs/REFERENCE.md` (formerly `docs/FEATURES.md`)
+- Fixed examples that did not work as written: Docker image names, the CI service image, and the IAM example, where both emulators defaulted to port 8080
+- The IAM permission table lists all 29 methods; it listed 15
+- Removed inaccurate claims, including deterministic encryption and version states the emulator never reaches, and documented the configuration variables
+
 ## [0.11.0] - 2026-12-06
 
 Post-quantum keys (ML-KEM, X-Wing, ML-DSA, SLH-DSA) and key import that matches Cloud KMS. **Read Breaking changes before upgrading from v0.10.x.**

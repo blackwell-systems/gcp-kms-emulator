@@ -9,599 +9,308 @@
 [![Go Version](https://img.shields.io/badge/go-1.27+-blue.svg)](https://go.dev/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-> **IAM-enforced KMS emulator** — Test encryption AND permissions locally, fail like production would.
+> A local Cloud KMS for tests and development: real cryptography, Cloud KMS behavior, post-quantum keys, and optional IAM enforcement.
 
-A production-grade KMS implementation with optional **pre-flight IAM enforcement**. Unlike standard emulators that allow everything, this can deny unauthorized cryptographic operations using production-style IAM authorization policies.
+Point your Cloud KMS client at the emulator instead of Google's service. It speaks gRPC and REST, needs no GCP credentials, and starts in milliseconds.
 
-**Dual protocol support**: Native gRPC + REST/HTTP. **Real encryption**: AES-256-GCM (not mocked). No GCP credentials required.
+- **Behaves like Cloud KMS where your tests can tell.** Keys are real AES, RSA, ECDSA, Ed25519 and post-quantum keys, not mocks. Status codes, error messages, CRC32C checksums and key import formats match Cloud KMS. 29 of the 35 Cloud KMS methods are implemented.
+- **Post-quantum keys.** ML-KEM, X-Wing, ML-DSA and SLH-DSA, so you can test a move off RSA and EC keys before you touch production.
+- **Can fail on permissions, like production.** With the [IAM Emulator](https://github.com/blackwell-systems/gcp-iam-emulator), each request is checked against an IAM policy before it runs, so a missing role fails in CI instead of in production. Emulators without this allow every request.
+- **gRPC, REST and Docker.** Use the Go SDK, or any language over REST. Images for gRPC, REST, or both.
 
-**Used by** the [Akash Network console](https://github.com/akash-network/console) (263 stars) in its development environment.
+Used by the [Akash Network console](https://github.com/akash-network/console) in its development environment.
 
-## Why This Emulator Is Different
+## Quick start
 
-Most KMS emulators skip authorization. This one can **enforce production-style IAM authorization policies** using the [IAM Emulator](https://github.com/blackwell-systems/gcp-iam-emulator) as a control plane.
+### Run the emulator
 
-| Approach | Example | When | Behavior |
-|----------|---------|------|----------|
-| Mock | Standard emulators | Never | Always allows |
-| Observer | Post-execution analysis | After | Records what you used |
-| **Control Plane** | **Blackwell (this)** | **Before** | **Denies unauthorized** |
-
-Pre-flight enforcement catches permission bugs in development/CI, not production.
-
-### The Hermetic Seal
-
-Before Blackwell, **"GCP Hermetic Testing" was essentially impossible.**
-
-Google's official emulators have a critical flaw: they ignore authorization. Your tests pass locally because the emulator allows everything, then fail in production when IAM denies the request.
-
-**The two bad options:**
-
-1. **Fake Auth** - Emulator ignores permissions (fast, but catches zero IAM bugs)
-2. **Staging Leak** - Call real GCP IAM API (hermetic seal broken, tests become flaky)
-
-**Blackwell closes the hermetic seal:**
-
-With IAM enforcement enabled, your tests:
-- **Fail for the same authorization reasons production would** (`PermissionDenied` errors)
-- **Run completely offline** (no network, no GCP credentials)
-- **Execute deterministically** (0ms IAM propagation delay vs 1-60s in real GCP)
-
-This is **true hermetic testing** - all dependencies sealed inside the boundary, no external leaks.
-
-### Enforcement Modes
-
-**Scope note:** IAM enforcement in this emulator is scoped for CI authorization testing. It validates authorization intent and high-risk KMS operations (encrypt, decrypt, destroy, policy changes), not full GCP IAM semantic parity.
-
-- **Off** (default) - No IAM checks, fast iteration
-- **Permissive** - Enforce when IAM available, allow on connectivity errors (fail-open)
-- **Strict** - Always enforce, deny on connectivity errors (fail-closed, CI-ready)
-
-**The Security Paradox:**
-> "A test that cannot fail due to a permission error is a test that has not fully validated the code's production readiness."
-
-Use strict mode in CI to catch IAM bugs before deployment, not during Friday night incidents.
-
----
-
-## Usage Modes
-
-**Standalone** - Run independently for KMS-only testing:
-```bash
-server-dual
-# Single service, no IAM enforcement (mode=off)
-```
-
-**With IAM Enforcement** - Run standalone with IAM checks:
-```bash
-# Start IAM emulator first
-cd ../gcp-iam-emulator && ./bin/server --config policy.yaml
-
-# Start KMS with enforcement
-IAM_MODE=strict IAM_EMULATOR_HOST=localhost:8080 server-dual
-# Now requires valid permissions for encrypt/decrypt operations
-```
-
-**Orchestrated Ecosystem** - Use with [GCP IAM Control Plane](https://github.com/blackwell-systems/gcp-iam-control-plane) for multi-service testing:
-```bash
-gcp-emulator start
-# KMS + Secret Manager + IAM emulator
-# Single policy file, unified authorization
-```
-
-**Choose standalone for simple workflows, IAM-enforced for production-like testing.**
-
----
-
-## Features
-
-### Core Functionality
-- **Dual Protocol Support** - Native gRPC + REST/HTTP APIs (choose what fits your workflow)
-- **SDK Compatible** - Drop-in replacement for official `cloud.google.com/go/kms` (gRPC)
-- **curl Friendly** - Full REST API with JSON, test from any language or terminal
-- **Real Encryption** - AES-256-GCM for symmetric encryption (not mocked)
-- **Key Versioning** - Rotation, primary version switching, state transitions
-
-### IAM Enforcement (Optional)
-- **Pre-Flight Authorization** - Checks permissions before cryptographic operations
-- **Deterministic Policy Evaluation** - Uses IAM Emulator control plane for decisions
-- **Three Modes** - Off (default), Permissive (fail-open), Strict (fail-closed)
-- **Production Semantics** - Same permission names as real GCP (`cloudkms.cryptoKeys.encrypt`)
-- **Fail Like Production** - Catch permission bugs in CI, not production
-
-### Operations
-- **No GCP Credentials** - Works entirely offline without authentication
-- **Fast & Lightweight** - In-memory storage, starts in milliseconds
-- **Optional Persistence** - Set `GCP_KMS_DATA_DIR` to keep keys across restarts
-- **Docker Support** - Pre-built containers (gRPC-only, REST-only, or dual)
-- **Thread-Safe** - Concurrent access with proper synchronization
-
-## Supported Operations
-
-29 of the 35 Cloud KMS v1 methods are implemented, over both gRPC and REST, with real cryptography (Go standard library, plus `dcrd/secp256k1` for secp256k1 and `cloudflare/circl` for SLH-DSA and X-Wing). Building from source needs Go 1.27 or later, for the standard library's ML-DSA support.
-
-### Key management
-- `CreateKeyRing`, `GetKeyRing`, `ListKeyRings`
-- `CreateCryptoKey`, `GetCryptoKey`, `ListCryptoKeys`, `UpdateCryptoKey`, `UpdateCryptoKeyPrimaryVersion`
-- List methods support `page_size` and `page_token`
-
-### Key versions
-- `CreateCryptoKeyVersion`, `GetCryptoKeyVersion`, `ListCryptoKeyVersions`
-- `UpdateCryptoKeyVersion` (enable/disable), `DestroyCryptoKeyVersion`, `RestoreCryptoKeyVersion`
-
-### Cryptographic operations
-
-| Methods | Algorithms |
-|---------|------------|
-| `Encrypt`, `Decrypt` | `GOOGLE_SYMMETRIC_ENCRYPTION` (AES-256-GCM, with AAD) |
-| `RawEncrypt`, `RawDecrypt` | `AES_128_GCM`, `AES_256_GCM` |
-| `AsymmetricSign`, `GetPublicKey` | `RSA_SIGN_PKCS1_2048_SHA256`, `RSA_SIGN_PKCS1_3072_SHA256`, `RSA_SIGN_PKCS1_4096_SHA256`, `RSA_SIGN_PKCS1_4096_SHA512`, `EC_SIGN_P256_SHA256`, `EC_SIGN_P384_SHA384`, `EC_SIGN_SECP256K1_SHA256`, `EC_SIGN_ED25519`, `PQ_SIGN_ML_DSA_44`, `PQ_SIGN_ML_DSA_65`, `PQ_SIGN_ML_DSA_87`, and their `_EXTERNAL_MU` variants, `PQ_SIGN_SLH_DSA_SHA2_128S` |
-| `AsymmetricDecrypt`, `GetPublicKey` | `RSA_DECRYPT_OAEP_2048_SHA256`, `RSA_DECRYPT_OAEP_3072_SHA256`, `RSA_DECRYPT_OAEP_4096_SHA256`, `RSA_DECRYPT_OAEP_4096_SHA512`, and the `_SHA1` variants |
-| `Decapsulate`, `GetPublicKey` | `ML_KEM_768`, `ML_KEM_1024`, `KEM_XWING` |
-| `MacSign`, `MacVerify` | `HMAC_SHA1`, `HMAC_SHA224`, `HMAC_SHA256`, `HMAC_SHA384`, `HMAC_SHA512` (constant-time verification) |
-| `GenerateRandomBytes` | 1 to 1024 bytes |
-
-`AsymmetricSign` accepts either a `digest` or raw `data` (hashed by the emulator); Ed25519 and pure ML-DSA take `data` only, and ML-DSA external-mu takes `digest.external_mu` only. Using a key for the wrong purpose returns `FAILED_PRECONDITION`.
-
-### Key import
-- `CreateImportJob`, `GetImportJob`, `ListImportJobs`, `ImportCryptoKeyVersion`, with the six RSA import methods. The wrapping key is the size the method names (3072 or 4096 bits), and the wrapped key must use the method's [Cloud KMS format](https://docs.cloud.google.com/kms/docs/key-wrapping):
-  - `RSA_OAEP_{3072,4096}_{SHA1,SHA256}_AES_256`: an ephemeral AES-256 key encrypted with RSA-OAEP (the named hash for OAEP and MGF1), followed by the target key wrapped with AES-KWP (RFC 5649), as produced by gcloud, Tink or PKCS #11 `CKM_RSA_AES_KEY_WRAP`
-  - `RSA_OAEP_{3072,4096}_SHA256`: the target key encrypted directly with RSA-OAEP (SHA-256)
-- Importable algorithms and the key material each requires, as plain bytes: `GOOGLE_SYMMETRIC_ENCRYPTION` (32 bytes, `ENCRYPT_DECRYPT` keys), `AES_128_GCM` (16) and `AES_256_GCM` (32) for `RAW_ENCRYPT_DECRYPT` keys, and `HMAC_SHA1/224/256/384/512` (20, 28, 32, 48 or 64 bytes) for `MAC` keys. The wrong length, or an algorithm the key's purpose cannot use, returns `INVALID_ARGUMENT`.
-- Importing asymmetric keys (PKCS #8) and other algorithms is not supported and returns `UNIMPLEMENTED`
-- The quantum-safe `HPKE_KEM_*` import methods return `UNIMPLEMENTED` from `CreateImportJob`
-
-### Data integrity (CRC32C)
-Every cryptographic method follows Google's [data integrity guidelines](https://cloud.google.com/kms/docs/data-integrity-guidelines):
-- Request checksums (`plaintext_crc32c`, `ciphertext_crc32c`, `additional_authenticated_data_crc32c`, `digest_crc32c`, `data_crc32c`, `mac_crc32c`, and the raw-operation fields) are verified; a mismatch returns `INVALID_ARGUMENT`.
-- Responses carry CRC32C checksums of their outputs (`ciphertext_crc32c`, `plaintext_crc32c`, `signature_crc32c`, `mac_crc32c`, `pem_crc32c`, `shared_secret_crc32c`, `public_key.crc32c_checksum`, ...) and set the `verified_*_crc32c` flags for each checksum that was checked. `MacVerify` sets `verified_success_integrity`.
-
-### Error codes
-Errors a caller can cause return the status code Cloud KMS uses for them, so a client can tell a bad request from a fault:
-- `NOT_FOUND` and `ALREADY_EXISTS` for missing or duplicate resources
-- `FAILED_PRECONDITION` for a disabled or destroyed version, a key with no enabled primary version, or the wrong key purpose
-- `INVALID_ARGUMENT` for an invalid ciphertext or AAD, a CRC32C mismatch, an invalid page token, an out-of-range length, a `public_key_format` the algorithm does not support, or an algorithm the key's purpose cannot use
-
-- `UNIMPLEMENTED` for methods, import methods and imported algorithms the emulator does not implement
-
-`INTERNAL` is reserved for faults inside the emulator.
-
-### secp256k1 signing
-
-- **`EC_SIGN_SECP256K1_SHA256`** — secp256k1 ECDSA signing via `AsymmetricSign` (SHA-256 digest) and `GetPublicKey` (PEM)
+With Docker:
 
 ```bash
-# Create the keyring first, then:
-curl -X POST "http://localhost:8080/v1/projects/my-project/locations/global/keyRings/my-keyring/cryptoKeys?cryptoKeyId=secp256k1-signer" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "purpose": "ASYMMETRIC_SIGN",
-    "versionTemplate": {
-      "algorithm": "EC_SIGN_SECP256K1_SHA256",
-      "protectionLevel": "SOFTWARE"
-    }
-  }'
+docker run -p 9090:9090 -p 8080:8080 ghcr.io/blackwell-systems/gcp-kms-emulator-dual
 ```
 
-### Ed25519 signing
+| Image | Serves | Ports |
+|-------|--------|-------|
+| `ghcr.io/blackwell-systems/gcp-kms-emulator` | gRPC | 9090 |
+| `ghcr.io/blackwell-systems/gcp-kms-emulator-rest` | REST | 8080 |
+| `ghcr.io/blackwell-systems/gcp-kms-emulator-dual` | gRPC and REST | 9090, 8080 |
 
-- **`EC_SIGN_ED25519`** - Ed25519 (pure EdDSA) signing via `AsymmetricSign` and `GetPublicKey` (SPKI `PUBLIC KEY` PEM). Software protection only, as in Cloud KMS.
-- Ed25519 signs the raw message: supply `data`. A request with `digest`, or with neither `data` nor `digest`, returns `INVALID_ARGUMENT` (HTTP 400).
-- Google does not document a maximum `data` size for Ed25519 `AsymmetricSign`, so the emulator does not enforce one.
-- For every asymmetric signing algorithm, a request that sets both `data` and `digest` returns `INVALID_ARGUMENT`.
+Images are tagged `latest` and by version (`0.11.0`, `0.11`, `0`). Pin a version in CI.
+
+Or with Go 1.27 or later:
 
 ```bash
-curl -X POST "http://localhost:8080/v1/projects/my-project/locations/global/keyRings/my-keyring/cryptoKeys?cryptoKeyId=ed25519-signer" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "purpose": "ASYMMETRIC_SIGN",
-    "versionTemplate": {
-      "algorithm": "EC_SIGN_ED25519",
-      "protectionLevel": "SOFTWARE"
-    }
-  }'
-
-# data is base64-encoded
-curl -X POST "http://localhost:8080/v1/projects/my-project/locations/global/keyRings/my-keyring/cryptoKeys/ed25519-signer/cryptoKeyVersions/1:asymmetricSign" \
-  -H "Content-Type: application/json" \
-  -d '{"data": "aGVsbG8="}'
-```
-
-### Post-quantum cryptography
-
-Cloud KMS offers the NIST post-quantum algorithms (see [Key purposes and algorithms](https://docs.cloud.google.com/kms/docs/algorithms)). The emulator implements all but one of them, so you can test a move off RSA or EC keys locally:
-
-| Cloud KMS algorithm | Purpose | Methods | Emulator |
-|---|---|---|---|
-| `ML_KEM_768`, `ML_KEM_1024` | `KEY_ENCAPSULATION` | `GetPublicKey`, `Decapsulate` | Supported |
-| `KEM_XWING` | `KEY_ENCAPSULATION` | `GetPublicKey`, `Decapsulate` | Supported |
-| `PQ_SIGN_ML_DSA_44`, `PQ_SIGN_ML_DSA_65`, `PQ_SIGN_ML_DSA_87` | `ASYMMETRIC_SIGN` | `AsymmetricSign` (`data`), `GetPublicKey` | Supported |
-| `PQ_SIGN_ML_DSA_{44,65,87}_EXTERNAL_MU` | `ASYMMETRIC_SIGN` | `AsymmetricSign` (`digest.external_mu`), `GetPublicKey` | Supported |
-| `PQ_SIGN_SLH_DSA_SHA2_128S` | `ASYMMETRIC_SIGN` | `AsymmetricSign` (`data`), `GetPublicKey` | Supported |
-| `PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256` | `ASYMMETRIC_SIGN` | `AsymmetricSign` (`digest`), `GetPublicKey` | Not yet (unsupported algorithm) |
-| `HPKE_KEM_ML_KEM_768/1024_HKDF_SHA256_AES_256_GCM`, `HPKE_KEM_XWING_HKDF_SHA256_AES_256_GCM` | import methods | `CreateImportJob`, `ImportCryptoKeyVersion` | Not yet (`UNIMPLEMENTED`) |
-
-Cloud KMS lists its key encapsulation algorithms as Preview; check the [release notes](https://docs.cloud.google.com/kms/docs/release-notes) for the current launch stage.
-
-What differs from RSA and EC keys:
-
-- **`ML_KEM_768`, `ML_KEM_1024`** (FIPS 203): keys with purpose `KEY_ENCAPSULATION`. Fetch the public key with `GetPublicKey`, encapsulate on the client (for example with Go's `crypto/mlkem`), and recover the shared secret with `Decapsulate`.
-- **`PQ_SIGN_ML_DSA_44`, `PQ_SIGN_ML_DSA_65`, `PQ_SIGN_ML_DSA_87`** (FIPS 204): keys with purpose `ASYMMETRIC_SIGN`. They sign raw `data` with an empty context, randomized. A `digest` returns `INVALID_ARGUMENT`.
-- **`KEM_XWING`**: the X-Wing hybrid of X25519 and ML-KEM-768 ([draft-connolly-cfrg-xwing-kem](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/)), with purpose `KEY_ENCAPSULATION`. It works like ML-KEM, but its public key is exported as `XWING_RAW_BYTES`. Go's `crypto/hpke` (`MLKEM768X25519`) and `cloudflare/circl` (`kem/xwing`) can encapsulate against it.
-- **`PQ_SIGN_SLH_DSA_SHA2_128S`** (FIPS 205): keys with purpose `ASYMMETRIC_SIGN`. They sign raw `data` with an empty context, randomized; a `digest` returns `INVALID_ARGUMENT`. Signatures are 7,856 bytes and signing takes a fraction of a second.
-- **`PQ_SIGN_ML_DSA_{44,65,87}_EXTERNAL_MU`**: sign a 64-byte message representative computed by the caller, sent as `digest.external_mu`. The result is an ordinary ML-DSA signature of the original message. `data`, a SHA-2 digest or a mu of the wrong length returns `INVALID_ARGUMENT`.
-- **Public key formats**: PQC keys require `public_key_format`; leaving it unset returns `INVALID_ARGUMENT`. `NIST_PQC` returns the FIPS 203/204/205 encoding for ML-KEM, ML-DSA and SLH-DSA, and `XWING_RAW_BYTES` the X-Wing encoding. ML-DSA keys also offer `PEM` and `DER` (SPKI, RFC 9881). Any explicit format returns the key in the `public_key` field rather than `pem`. Classical keys accept `PEM` and `DER`, and reject `NIST_PQC`.
-- ML-KEM and X-Wing algorithms must use `KEY_ENCAPSULATION`, ML-DSA and SLH-DSA algorithms must use `ASYMMETRIC_SIGN`, and `KEY_ENCAPSULATION` keys must use a KEM algorithm; other combinations return `INVALID_ARGUMENT` when the key or version is created.
-- Google does not document the status codes for several of these rejections. The emulator uses `INVALID_ARGUMENT` for them.
-
-```bash
-curl -X POST "http://localhost:8080/v1/projects/my-project/locations/global/keyRings/my-keyring/cryptoKeys?cryptoKeyId=kem-key" \
-  -H "Content-Type: application/json" \
-  -d '{"purpose": "KEY_ENCAPSULATION", "versionTemplate": {"algorithm": "ML_KEM_768"}}'
-
-# public key bytes are base64-encoded in publicKey.data
-curl "http://localhost:8080/v1/projects/my-project/locations/global/keyRings/my-keyring/cryptoKeys/kem-key/cryptoKeyVersions/1/publicKey?publicKeyFormat=NIST_PQC"
-
-# ciphertext from client-side encapsulation, base64-encoded
-curl -X POST "http://localhost:8080/v1/projects/my-project/locations/global/keyRings/my-keyring/cryptoKeys/kem-key/cryptoKeyVersions/1:decapsulate" \
-  -H "Content-Type: application/json" \
-  -d '{"ciphertext": "..."}'
-```
-
-The emulator uses real cryptography, but its keys live in memory, or in a plaintext state file when `GCP_KMS_DATA_DIR` is set. Use it to test code, not to protect data, post-quantum or otherwise.
-
-### Version State Transitions
-```
-PENDING_GENERATION → ENABLED → DISABLED → DESTROY_SCHEDULED → DESTROYED
-                        ↑          ↓
-                        └──────────┘
-```
-
-### Not Yet Implemented
-- `DeleteCryptoKey`, `DeleteCryptoKeyVersion`, `GetRetiredResource`, `ListRetiredResources`, `ImportTrustedKeyWrappedCryptoKeyVersion`, `ExportTrustedKeyWrappedCryptoKeyVersion`
-- RSA-PSS and raw PKCS#1 signing algorithms
-- Pre-hash SLH-DSA (`PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256`): it signs a caller-computed SHA-256 digest, which the SLH-DSA library the emulator uses (`cloudflare/circl`) cannot sign
-- The quantum-safe `HPKE_KEM_*` key import methods
-- `HSM` and `EXTERNAL` protection levels: every key is `SOFTWARE`
-
-## Quick Start
-
-### Choose Your Protocol
-
-**Three server variants available:**
-
-| Variant | Protocols | Use Case | Install Command |
-|---------|-----------|----------|-----------------|
-| `server` | gRPC only | SDK users, fastest startup | `go install .../cmd/server@latest` |
-| `server-rest` | REST/HTTP | curl, scripts, any language | `go install .../cmd/server-rest@latest` |
-| `server-dual` | Both gRPC + REST | Maximum flexibility | `go install .../cmd/server-dual@latest` |
-
-### Install
-
-```bash
-# gRPC only (recommended for SDK users)
-go install github.com/blackwell-systems/gcp-kms-emulator/cmd/server@latest
-
-# REST API only
-go install github.com/blackwell-systems/gcp-kms-emulator/cmd/server-rest@latest
-
-# Both protocols
 go install github.com/blackwell-systems/gcp-kms-emulator/cmd/server-dual@latest
+server-dual    # gRPC on 9090, REST on 8080
 ```
 
-### Run Server
+`cmd/server` (gRPC only) and `cmd/server-rest` (REST only) install the other variants. Ports and other settings are in [Configuration](docs/REFERENCE.md#configuration).
 
-**gRPC server:**
-```bash
-# Start on default port 9090
-server
+### Use it from Go
 
-# Custom port
-server --port 8080
-```
-
-**REST server:**
-```bash
-# Start on default ports (gRPC: 9090, HTTP: 8080)
-server-rest
-
-# Custom ports
-server-rest --grpc-port 9090 --http-port 8080
-```
-
-**Dual protocol server:**
-```bash
-# Start both protocols (gRPC: 9090, HTTP: 8080)
-server-dual
-
-# Custom ports
-server-dual --grpc-port 9090 --http-port 8080
-```
-
-### Use with GCP SDK
+Connect the official client to the emulator. Everything after that is the normal Cloud KMS API.
 
 ```go
 package main
 
 import (
-    "context"
-    "fmt"
+	"context"
+	"fmt"
+	"log"
 
-    kms "cloud.google.com/go/kms/apiv1"
-    "google.golang.org/api/option"
-    "google.golang.org/grpc"
-    "google.golang.org/grpc/credentials/insecure"
+	kms "cloud.google.com/go/kms/apiv1"
+	"cloud.google.com/go/kms/apiv1/kmspb"
+	"google.golang.org/api/option"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
 func main() {
-    ctx := context.Background()
+	ctx := context.Background()
 
-    // Connect to emulator instead of real GCP
-    conn, _ := grpc.NewClient(
-        "localhost:9090",
-        grpc.WithTransportCredentials(insecure.NewCredentials()),
-    )
+	conn, err := grpc.NewClient("localhost:9090", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		log.Fatal(err)
+	}
+	client, err := kms.NewKeyManagementClient(ctx, option.WithGRPCConn(conn))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
 
-    client, _ := kms.NewKeyManagementClient(ctx, option.WithGRPCConn(conn))
-    defer client.Close()
-
-    // Use client normally - API is identical to real GCP
-    // ...
+	ring, err := client.CreateKeyRing(ctx, &kmspb.CreateKeyRingRequest{
+		Parent:    "projects/my-project/locations/global",
+		KeyRingId: "my-ring",
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	key, err := client.CreateCryptoKey(ctx, &kmspb.CreateCryptoKeyRequest{
+		Parent:      ring.Name,
+		CryptoKeyId: "my-key",
+		CryptoKey:   &kmspb.CryptoKey{Purpose: kmspb.CryptoKey_ENCRYPT_DECRYPT},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	enc, err := client.Encrypt(ctx, &kmspb.EncryptRequest{Name: key.Name, Plaintext: []byte("hello")})
+	if err != nil {
+		log.Fatal(err)
+	}
+	dec, err := client.Decrypt(ctx, &kmspb.DecryptRequest{Name: key.Name, Ciphertext: enc.Ciphertext})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(string(dec.Plaintext)) // hello
 }
 ```
 
-### Use with REST API
+### Use it over REST
 
-**Start REST server:**
+The REST API uses the same paths and JSON as Cloud KMS. Binary fields are base64-encoded.
+
 ```bash
-server-rest
-# HTTP gateway listening at :8080
+BASE=http://localhost:8080/v1/projects/my-project/locations/global
+
+curl -X POST "$BASE/keyRings?keyRingId=my-ring"
+
+curl -X POST "$BASE/keyRings/my-ring/cryptoKeys?cryptoKeyId=my-key" \
+  -H "Content-Type: application/json" -d '{"purpose": "ENCRYPT_DECRYPT"}'
+
+curl -X POST "$BASE/keyRings/my-ring/cryptoKeys/my-key:encrypt" \
+  -H "Content-Type: application/json" -d "{\"plaintext\": \"$(printf hello | base64)\"}"
+
+curl -X POST "$BASE/keyRings/my-ring/cryptoKeys/my-key:decrypt" \
+  -H "Content-Type: application/json" -d '{"ciphertext": "<ciphertext from encrypt>"}'
 ```
 
-**Create a keyring:**
-```bash
-curl -X POST "http://localhost:8080/v1/projects/my-project/locations/global/keyRings?keyRingId=my-keyring"
-```
+## What's supported
 
-**Create a crypto key:**
+| Area | Methods | Algorithms |
+|------|---------|------------|
+| Key rings, keys, versions | Create, get, list, update, destroy, restore | |
+| Symmetric | `Encrypt`, `Decrypt`, `RawEncrypt`, `RawDecrypt` | AES-256-GCM (`GOOGLE_SYMMETRIC_ENCRYPTION`), `AES_128_GCM`, `AES_256_GCM` |
+| Signing | `AsymmetricSign`, `GetPublicKey` | RSA PKCS #1, ECDSA P-256 and P-384, secp256k1, Ed25519, ML-DSA (including external-mu), SLH-DSA |
+| Decryption | `AsymmetricDecrypt`, `GetPublicKey` | RSA-OAEP |
+| Key encapsulation | `Decapsulate`, `GetPublicKey` | ML-KEM-768, ML-KEM-1024, X-Wing |
+| MAC | `MacSign`, `MacVerify` | HMAC-SHA1, SHA-224, SHA-256, SHA-384, SHA-512 |
+| Key import | `CreateImportJob`, `ImportCryptoKeyVersion`, ... | The six RSA import methods, in Cloud KMS wrapping formats |
+| Other | `GenerateRandomBytes` | |
+
+Not yet implemented:
+
+- `DeleteCryptoKey`, `DeleteCryptoKeyVersion`, `GetRetiredResource`, `ListRetiredResources`, `ImportTrustedKeyWrappedCryptoKeyVersion`, `ExportTrustedKeyWrappedCryptoKeyVersion`
+- RSA-PSS and raw PKCS #1 signing
+- Pre-hash SLH-DSA (`PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256`) and the quantum-safe `HPKE_KEM_*` import methods
+- Importing asymmetric keys
+- `HSM` and `EXTERNAL` protection levels: every key is `SOFTWARE`
+
+The [reference](docs/REFERENCE.md) lists every algorithm, the input rules for each, key import formats, version states, CRC32C fields, error codes and IAM permissions.
+
+## Post-quantum keys
+
+Cloud KMS offers the NIST post-quantum algorithms, and the emulator implements all but one of them:
+
+- **Key encapsulation:** `ML_KEM_768`, `ML_KEM_1024` and `KEM_XWING` (X25519 plus ML-KEM-768), with purpose `KEY_ENCAPSULATION`. You fetch the public key, encapsulate on the client (Go's `crypto/mlkem` and `crypto/hpke` both work), and recover the shared secret with `Decapsulate`.
+- **Signing:** `PQ_SIGN_ML_DSA_44`, `_65` and `_87`, their `_EXTERNAL_MU` variants, and `PQ_SIGN_SLH_DSA_SHA2_128S`, with purpose `ASYMMETRIC_SIGN`.
+- **Not supported:** pre-hash SLH-DSA (`PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256`).
+
+The main difference from RSA and EC keys: `GetPublicKey` needs `public_key_format` (`NIST_PQC`, or `XWING_RAW_BYTES` for X-Wing), and the key comes back in `public_key.data` rather than `pem`.
+
 ```bash
-curl -X POST "http://localhost:8080/v1/projects/my-project/locations/global/keyRings/my-keyring/cryptoKeys?cryptoKeyId=my-key" \
+BASE=http://localhost:8080/v1/projects/my-project/locations/global/keyRings/my-ring
+
+curl -X POST "$BASE/cryptoKeys?cryptoKeyId=kem-key" \
   -H "Content-Type: application/json" \
-  -d '{"purpose":"ENCRYPT_DECRYPT"}'
+  -d '{"purpose": "KEY_ENCAPSULATION", "versionTemplate": {"algorithm": "ML_KEM_768"}}'
+
+curl "$BASE/cryptoKeys/kem-key/cryptoKeyVersions/1/publicKey?publicKeyFormat=NIST_PQC"
+
+curl -X POST "$BASE/cryptoKeys/kem-key/cryptoKeyVersions/1:decapsulate" \
+  -H "Content-Type: application/json" -d '{"ciphertext": "<ciphertext from client-side encapsulation>"}'
 ```
 
-**Encrypt data:**
+Signing input rules, formats and the status codes the emulator assumes where Google documents none are in the [reference](docs/REFERENCE.md#post-quantum-cryptography).
+
+## IAM enforcement
+
+IAM enforcement is off by default. Turn it on, and every request is checked against the [IAM Emulator](https://github.com/blackwell-systems/gcp-iam-emulator)'s policy before it runs. The caller needs the same permission Cloud KMS requires, such as `cloudkms.cryptoKeys.encrypt` to encrypt. A test that lacks a role then fails the way production would.
+
+### Run it with the IAM emulator
+
+```yaml
+# docker-compose.yml
+services:
+  iam:
+    image: ghcr.io/blackwell-systems/gcp-iam-emulator:latest
+    command: ["--config", "/policy.yaml"]
+    volumes:
+      - ./policy.yaml:/policy.yaml
+  kms:
+    image: ghcr.io/blackwell-systems/gcp-kms-emulator-dual:latest
+    environment:
+      IAM_MODE: strict
+      IAM_EMULATOR_HOST: iam:8080
+    ports:
+      - "9090:9090"
+      - "8080:8080"
+    depends_on:
+      - iam
+```
+
+```yaml
+# policy.yaml
+roles:
+  roles/custom.kmsSigner:
+    permissions:
+      - cloudkms.cryptoKeyVersions.useToSign
+      - cloudkms.cryptoKeyVersions.viewPublicKey
+
+projects:
+  my-project:
+    bindings:
+      - role: roles/cloudkms.admin
+        members:
+          - serviceAccount:ci@my-project.iam.gserviceaccount.com
+      - role: roles/custom.kmsSigner
+        members:
+          - serviceAccount:ci@my-project.iam.gserviceaccount.com
+```
+
+The IAM emulator's built-in KMS roles cover key management and `Encrypt`/`Decrypt`. Grant the permissions for signing, asymmetric decryption, MAC, raw encryption, key import and `Decapsulate` with a custom role, as above. The [reference](docs/REFERENCE.md#iam-permissions) lists the permission each method checks.
+
+Without Docker, both emulators default to port 8080 (IAM for gRPC, this emulator for REST), so move one of them:
+
 ```bash
-curl -X POST "http://localhost:8080/v1/projects/my-project/locations/global/keyRings/my-keyring/cryptoKeys/my-key:encrypt" \
-  -H "Content-Type: application/json" \
-  -d '{"plaintext":"'$(echo -n "my-secret-data" | base64)'"}'
+IAM_MODE=strict IAM_EMULATOR_HOST=localhost:8080 server-dual --http-port 8082
 ```
 
-**Decrypt data:**
-```bash
-curl -X POST "http://localhost:8080/v1/projects/my-project/locations/global/keyRings/my-keyring/cryptoKeys/my-key:decrypt" \
-  -H "Content-Type: application/json" \
-  -d '{"ciphertext":"<base64-ciphertext>"}'
-```
+To run IAM, Secret Manager and KMS emulators together from one policy file, use the [GCP IAM Control Plane](https://github.com/blackwell-systems/gcp-iam-control-plane).
 
-**REST API matches GCP's official REST endpoints** - same paths, same JSON format, same behavior.
+### Say who is calling
 
-## IAM Integration
+Set the principal on each request:
 
-The KMS emulator supports optional permission checks using the [GCP IAM Emulator](https://github.com/blackwell-systems/gcp-iam-emulator).
-
-### Configuration
-
-**Environment Variables:**
-
-- `IAM_MODE` - Controls permission enforcement (default: `off`)
-  - `off` - No permission checks (legacy behavior)
-  - `permissive` - Check permissions, fail-open on connectivity errors
-  - `strict` - Check permissions, fail-closed on connectivity errors (for CI)
-- `IAM_EMULATOR_HOST` - IAM emulator address (default: `localhost:8080`)
-
-### Usage
-
-**Without IAM (default):**
-```bash
-# No permission checks - all operations succeed
-server
-```
-
-**With IAM (permissive mode):**
-```bash
-# Start IAM emulator first
-iam-emulator
-
-# Start KMS with IAM checks (fail-open)
-IAM_MODE=permissive IAM_EMULATOR_HOST=localhost:8080 server
-```
-
-**With IAM (strict mode for CI):**
-```bash
-# All operations require valid permissions
-IAM_MODE=strict IAM_EMULATOR_HOST=localhost:8080 server
-```
-
-### Principal Injection
-
-Specify the calling principal for permission checks:
-
-**gRPC:**
 ```go
-ctx := metadata.AppendToOutgoingContext(ctx, "x-emulator-principal", "user:admin@example.com")
-resp, err := client.CreateKeyRing(ctx, req)
+ctx = metadata.AppendToOutgoingContext(ctx, "x-emulator-principal", "serviceAccount:ci@my-project.iam.gserviceaccount.com")
 ```
 
-**REST:**
 ```bash
-curl -H "X-Emulator-Principal: user:admin@example.com" \
-  -X POST "http://localhost:8080/v1/projects/my-project/locations/global/keyRings?keyRingId=my-keyring"
+curl -H "X-Emulator-Principal: serviceAccount:ci@my-project.iam.gserviceaccount.com" ...
 ```
 
-### Permissions
+A request without a principal is checked without one, and the policy normally denies it.
 
-KMS operations map to GCP IAM permissions:
+### Modes
 
-| Operation | Permission | Resource |
-|-----------|-----------|----------|
-| CreateKeyRing | `cloudkms.keyRings.create` | Parent location |
-| GetKeyRing | `cloudkms.keyRings.get` | KeyRing |
-| ListKeyRings | `cloudkms.keyRings.list` | Parent location |
-| CreateCryptoKey | `cloudkms.cryptoKeys.create` | Parent keyring |
-| GetCryptoKey | `cloudkms.cryptoKeys.get` | CryptoKey |
-| UpdateCryptoKey | `cloudkms.cryptoKeys.update` | CryptoKey |
-| ListCryptoKeys | `cloudkms.cryptoKeys.list` | Parent keyring |
-| Encrypt | `cloudkms.cryptoKeys.encrypt` | CryptoKey |
-| Decrypt | `cloudkms.cryptoKeys.decrypt` | CryptoKey |
-| CreateCryptoKeyVersion | `cloudkms.cryptoKeyVersions.create` | Parent cryptokey |
-| GetCryptoKeyVersion | `cloudkms.cryptoKeyVersions.get` | CryptoKeyVersion |
-| UpdateCryptoKeyVersion | `cloudkms.cryptoKeyVersions.update` | CryptoKeyVersion |
-| ListCryptoKeyVersions | `cloudkms.cryptoKeyVersions.list` | Parent cryptokey |
-| UpdateCryptoKeyPrimaryVersion | `cloudkms.cryptoKeys.update` | CryptoKey |
-| DestroyCryptoKeyVersion | `cloudkms.cryptoKeyVersions.destroy` | CryptoKeyVersion |
+| Situation | `off` (default) | `permissive` | `strict` |
+|-----------|-----------------|--------------|----------|
+| Permission granted | Allowed | Allowed | Allowed |
+| Permission missing | Allowed | `PERMISSION_DENIED` | `PERMISSION_DENIED` |
+| IAM emulator unreachable | Allowed | Allowed (fails open) | Fails with `INTERNAL` (fails closed) |
 
-### Mode Differences
+Use `strict` in CI, so an unreachable IAM emulator fails the build instead of letting every request through.
 
-| Scenario | `off` | `permissive` | `strict` |
-|----------|-------|--------------|----------|
-| No IAM emulator | Allow | Allow | Deny |
-| IAM unavailable | Allow | Allow | Deny |
-| No principal | Allow | Deny | Deny |
-| Permission denied | Allow | Deny | Deny |
-
-**Use `off` for local dev, `permissive` for integration tests, `strict` for CI.**
-
----
-
-### Why IAM Enforcement Uses Curated Permissions (On Purpose)
-
-IAM enforcement in this emulator is deliberately scoped for **authorization testing**, not comprehensive permission modeling. The underlying IAM emulator checks a small set of built-in roles (primitives + Secret Manager + KMS) plus unlimited custom role definitions to catch the bugs that actually break production: missing permissions, wrong role assignments, and unauthorized destructive operations (destroy, setIamPolicy, disable). This curated-first approach catches 95% of real-world authorization bugs while maintaining hermetic execution (no GCP credentials required), deterministic behavior (0ms propagation delay vs 1-60s in real GCP), and zero maintenance burden from tracking GCP's evolving role catalog. If you need to test additional permissions, define them explicitly in the IAM emulator's `policy.yaml` as custom roles — this explicit approach is simpler, more reliable, and avoids the catalog staleness problem that plagues comprehensive IAM emulation. We optimize for **authorization failures that matter**, not theoretical IAM completeness.
-
----
+Enforcement is scoped to catching authorization bugs: missing permissions, wrong role bindings, and unauthorized destructive operations. It does not model every detail of GCP IAM. Permissions the built-in roles lack can be granted with custom roles in `policy.yaml`.
 
 ## Docker
 
-### Build Docker Images
+The published images are listed under [Quick start](#run-the-emulator). To build them yourself:
 
 ```bash
-# Build all variants
-make docker
+make docker    # builds gcp-kms-emulator:grpc, :rest and :dual
 
-# Or build individually
-docker build --build-arg VARIANT=grpc -t kms-emulator:grpc .  # gRPC only (default)
-docker build --build-arg VARIANT=rest -t kms-emulator:rest .  # REST only
-docker build --build-arg VARIANT=dual -t kms-emulator:dual .  # Both protocols
+# or one variant
+docker build --build-arg VARIANT=dual -t gcp-kms-emulator:dual .
 ```
 
-### Run Docker Containers
+### Keep keys across restarts
 
-**gRPC only:**
-```bash
-docker run -p 9090:9090 gcp-kms-emulator:grpc
-```
-
-**REST only:**
-```bash
-docker run -p 8080:8080 gcp-kms-emulator:rest
-```
-
-**Dual protocol:**
-```bash
-docker run -p 9090:9090 -p 8080:8080 gcp-kms-emulator:dual
-```
-
-### Persist State Across Restarts
-
-By default, key rings, keys and key material live in memory and are gone when the container stops. Every restart then creates new keys, and anything encrypted under the old ones can no longer be decrypted.
-
-Set `GCP_KMS_DATA_DIR` to keep the state on disk. On startup the server restores what the directory holds, and it rewrites `state.json` there after every change. The image creates `/data` for this, so you can mount a volume on it:
+Keys live in memory by default, so every restart creates new keys, and anything encrypted under the old ones can no longer be decrypted. Set `GCP_KMS_DATA_DIR` to keep the state on disk: the server restores it on startup and rewrites `state.json` after every change. The images provide `/data` for a volume:
 
 ```bash
 docker run -p 9090:9090 -p 8080:8080 \
   -e GCP_KMS_DATA_DIR=/data -v kms-data:/data \
-  gcp-kms-emulator:dual
+  ghcr.io/blackwell-systems/gcp-kms-emulator-dual
 ```
 
-With Docker Compose:
+`state.json` holds private keys in plaintext, with mode `0600`. If the file exists but can't be read, the server refuses to start rather than overwrite it. Delete the file or the volume to start fresh.
+
+### In CI
+
+GitHub Actions:
 
 ```yaml
 services:
   gcp-kms:
-    image: gcp-kms-emulator:dual
-    environment:
-      GCP_KMS_DATA_DIR: /data
-    volumes:
-      - kms-data:/data
-
-volumes:
-  kms-data:
-```
-
-`state.json` holds private key material in plaintext, with mode `0600`. Only use it for development keys. If the file exists but can't be read, the server refuses to start rather than overwrite it. Delete the file (or the volume) to start from scratch.
-
-### In CI/CD
-
-**GitHub Actions:**
-```yaml
-services:
-  gcp-kms:
-    image: gcp-kms-emulator:dual
+    image: ghcr.io/blackwell-systems/gcp-kms-emulator-dual:0.11.0
     ports:
       - 9090:9090
       - 8080:8080
 ```
 
-**Docker Compose:**
-```yaml
-services:
-  gcp-kms:
-    image: gcp-kms-emulator:dual
-    ports:
-      - "9090:9090"  # gRPC
-      - "8080:8080"  # REST
-```
+## Security
 
-## Use Cases
+The emulator uses real cryptography, but its keys live in memory, or in a plaintext state file when `GCP_KMS_DATA_DIR` is set. Use it to test code, never to protect real data.
 
-- **Local Development** - Test KMS encryption without cloud access
-- **CI/CD Pipelines** - Fast integration tests without GCP credentials
-- **Unit Testing** - Deterministic encryption behavior
-- **Security Testing** - Validate encryption workflows
-- **Cost Reduction** - Avoid GCP API charges during development
+## Related projects
 
-## Maintained By
+- [GCP IAM Control Plane](https://github.com/blackwell-systems/gcp-iam-control-plane): CLI that runs the IAM, Secret Manager and KMS emulators together
+- [GCP IAM Emulator](https://github.com/blackwell-systems/gcp-iam-emulator): the policy engine behind IAM enforcement
+- [GCP Secret Manager Emulator](https://github.com/blackwell-systems/gcp-secret-manager-emulator): Secret Manager with the same IAM enforcement
+- [gcp-emulator-auth](https://github.com/blackwell-systems/gcp-emulator-auth): the IAM enforcement library these emulators share
 
-Maintained by **Dayna Blackwell** — founder of Blackwell Systems, building reference infrastructure for cloud-native development.
+## Who's using this?
+
+If you use this emulator in CI, locally or in a test harness, I'd like to hear about it: what it caught, what's missing, and what still gets in the way. Open an issue or a discussion, or email dayna@blackwell-systems.com.
+
+## Maintained by
+
+**Dayna Blackwell**, founder of Blackwell Systems, which builds reference infrastructure for cloud-native development.
 
 [GitHub](https://github.com/blackwell-systems) · [LinkedIn](https://linkedin.com/in/daynablackwell) · [Blog](https://blog.blackwell-systems.com)
 
-## Related Projects
-
-- [**GCP IAM Control Plane**](https://github.com/blackwell-systems/gcp-iam-control-plane) - CLI to orchestrate the Local IAM Control Plane (this emulator + IAM + others)
-- [GCP IAM Emulator](https://github.com/blackwell-systems/gcp-iam-emulator) - Policy engine (the brain) for IAM enforcement
-- [GCP Secret Manager Emulator](https://github.com/blackwell-systems/gcp-secret-manager-emulator) - IAM-enforced Secret Manager data plane
-- [gcp-emulator-auth](https://github.com/blackwell-systems/gcp-emulator-auth) - Enforcement proxy library (the guard)
-
----
-
-## Who's Using This?
-
-If you're using this KMS emulator — in CI, locally, or in a test harness — I'd love to hear how you're using it.
-
-- **What crypto bugs did you catch?** (unauthorized encrypt/decrypt, key version issues, IAM policy problems)
-- **Are you using real cryptographic operations?** (testing with actual key material, or mocking crypto)
-- **How are you managing keys?** (versioning, rotation, destruction workflows)
-- **What's still friction?** (missing algorithms, IAM integration complexity, key import limitations)
-
-Open an issue, start a discussion, or reach out directly:
-
-📬 dayna@blackwell-systems.com
-
-This helps shape the roadmap and ensures the project stays aligned with real-world needs.
-
----
-
 ## License
 
-Apache 2.0 - See [LICENSE](LICENSE) for details.
+Apache 2.0. See [LICENSE](LICENSE).
