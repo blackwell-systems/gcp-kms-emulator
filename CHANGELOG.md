@@ -9,6 +9,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.11.0] - 2026-12-06
 
+Post-quantum keys (ML-KEM, X-Wing, ML-DSA, SLH-DSA) and key import that matches Cloud KMS. **Read Breaking changes before upgrading from v0.10.x.**
+
+### Breaking changes
+
+1. **Key import with an `*_AES_256` method needs the Cloud KMS RSA-AES wrapping format.**
+   - **Before:** for every import method, the emulator expected the target key encrypted directly with RSA-OAEP SHA-256.
+   - **Now:** `ImportCryptoKeyVersion` unwraps the format each method defines, as Cloud KMS does:
+     - `RSA_OAEP_{3072,4096}_{SHA1,SHA256}_AES_256`: a fresh 32-byte AES key encrypted with RSA-OAEP (the named hash for both OAEP and MGF1, empty label), followed by the target key wrapped with that AES key using AES-KWP (RFC 5649). This is what gcloud, Tink and PKCS #11 `CKM_RSA_AES_KEY_WRAP` produce.
+     - `RSA_OAEP_{3072,4096}_SHA256`: unchanged, the target key encrypted directly with RSA-OAEP SHA-256.
+   - **Symptom:** `INVALID_ARGUMENT: failed to unwrap key: the wrapped key material is invalid`.
+   - **Quickest fix:** if your code wraps with `rsa.EncryptOAEP(sha256.New(), ...)`, create the import job with `RSA_OAEP_3072_SHA256` or `RSA_OAEP_4096_SHA256` instead. Nothing else changes, and that format works for symmetric keys.
+   - **Alternative:** produce the RSA-AES format, so the same code also works against Cloud KMS. See [Key wrapping](https://docs.cloud.google.com/kms/docs/key-wrapping).
+2. **Import job wrapping keys are the size the method names**, 3072 or 4096 bits; they were always 2048. Code that assumes a 2048-bit key or a 256-byte RSA ciphertext must use the key's actual size.
+3. **`CreateImportJob` requires `import_method`.** Leaving it unset returns `INVALID_ARGUMENT`.
+4. **`ImportCryptoKeyVersion` validates the key material.**
+   - Key material of the wrong length for the algorithm returns `INVALID_ARGUMENT`. So does an algorithm the key's purpose cannot use.
+   - Asymmetric and other unsupported algorithms return `UNIMPLEMENTED`.
+   - All of these used to create a version that failed only when used.
+5. **`GetPublicKey` honors `public_key_format`.**
+   - With `PEM` or `DER` set explicitly, the key is now returned in `public_key.data`, and `pem` is empty, as in Cloud KMS. Before, the format was ignored and `pem` was always set.
+   - Requests that leave the format unset still get `pem`.
+   - The wrong-purpose error message now lists `KEY_ENCAPSULATION` among the allowed purposes.
+6. **Creating a key or version checks the purpose against the algorithm for KEM and PQC algorithms.**
+   - `KEY_ENCAPSULATION` keys need ML-KEM or X-Wing. One with no algorithm used to become a symmetric key silently.
+   - ML-KEM and X-Wing need `KEY_ENCAPSULATION`.
+   - ML-DSA and SLH-DSA need `ASYMMETRIC_SIGN`.
+   - Other combinations return `INVALID_ARGUMENT`.
+7. **Go 1.27 is required to build or import the module.**
+   - Dependencies move to `cloud.google.com/go/kms` v1.37.0 and `google.golang.org/grpc` v1.84.0, and `github.com/cloudflare/circl` is new.
+   - The Docker images need no change on your side.
+
 ### Added
 
 - Post-quantum key encapsulation: `ML_KEM_768` and `ML_KEM_1024` keys with the `KEY_ENCAPSULATION` purpose, and the `Decapsulate` method (previously `UNIMPLEMENTED`), over gRPC and REST, with CRC32C integrity fields
@@ -27,7 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `RSA_OAEP_*_SHA1_AES_256` and `RSA_OAEP_*_SHA256_AES_256`: RSA-OAEP of an ephemeral AES-256 key (SHA-1 or SHA-256 for both OAEP and MGF1) followed by AES-KWP (RFC 5649) of the target key
   - `RSA_OAEP_*_SHA256`: the target key encrypted directly with RSA-OAEP SHA-256
 
-  **Breaking:** the emulator used to expect every method's wrapped key to be the target key encrypted directly with RSA-OAEP SHA-256. Code that wraps keys that way for an `*_AES_256` method must switch to the RSA-AES format, as Cloud KMS requires, or use `RSA_OAEP_3072_SHA256` / `RSA_OAEP_4096_SHA256`.
+  This is a breaking change for code that wrapped `*_AES_256` keys with plain RSA-OAEP; see Breaking changes, item 1.
 
 - `ImportCryptoKeyVersion` checks the unwrapped key material against the algorithm, as Cloud KMS does: 32 bytes for `GOOGLE_SYMMETRIC_ENCRYPTION`, 16 or 32 for `AES_128_GCM` / `AES_256_GCM`, and the hash output length for HMAC. The wrong length, or an algorithm the key's purpose cannot use, returns `INVALID_ARGUMENT`; both used to create a version that failed only when used.
 - `ImportCryptoKeyVersion` of an asymmetric or otherwise unsupported algorithm returns `UNIMPLEMENTED`; it used to create a version holding the key as unusable symmetric material
