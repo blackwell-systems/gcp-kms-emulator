@@ -1,5 +1,5 @@
 // asymmetric.go implements the gRPC server handlers for asymmetric crypto
-// operations: AsymmetricSign, AsymmetricDecrypt, and GetPublicKey.
+// operations: AsymmetricSign, AsymmetricDecrypt, GetPublicKey and Decapsulate.
 package server
 
 import (
@@ -45,6 +45,9 @@ func (s *Server) AsymmetricSign(ctx context.Context, req *kmspb.AsymmetricSignRe
 		case *kmspb.Digest_Sha512:
 			digestBytes = d.Sha512
 			digestType = "SHA512"
+		case *kmspb.Digest_ExternalMu:
+			digestBytes = d.ExternalMu
+			digestType = "EXTERNAL_MU"
 		default:
 			return nil, status.Error(codes.InvalidArgument, "unsupported digest type")
 		}
@@ -113,13 +116,32 @@ func (s *Server) AsymmetricDecrypt(ctx context.Context, req *kmspb.AsymmetricDec
 	}, nil
 }
 
-// GetPublicKey retrieves the public key for an asymmetric key version.
+// GetPublicKey retrieves the public key for an asymmetric key version. With
+// public_key_format unset the key is returned in the pem field (an error for
+// PQC algorithms); with a format set it is returned in the public_key field.
 func (s *Server) GetPublicKey(ctx context.Context, req *kmspb.GetPublicKeyRequest) (*kmspb.PublicKey, error) {
 	if err := requireField(req.Name, "name"); err != nil {
 		return nil, err
 	}
 	if err := s.checkPermission(ctx, "GetPublicKey", authz.NormalizeCryptoKeyVersionResource(req.Name)); err != nil {
 		return nil, err
+	}
+
+	if req.PublicKeyFormat != kmspb.PublicKey_PUBLIC_KEY_FORMAT_UNSPECIFIED {
+		data, alg, err := s.storage.ExportPublicKey(req.Name, req.PublicKeyFormat)
+		if err != nil {
+			return nil, storageErr(err)
+		}
+		return &kmspb.PublicKey{
+			Name:            req.Name,
+			Algorithm:       alg,
+			ProtectionLevel: kmspb.ProtectionLevel_SOFTWARE,
+			PublicKeyFormat: req.PublicKeyFormat,
+			PublicKey: &kmspb.ChecksummedData{
+				Data:           data,
+				Crc32CChecksum: crc32cValue(data),
+			},
+		}, nil
 	}
 
 	pemStr, alg, err := s.storage.GetPublicKey(req.Name)
@@ -133,5 +155,37 @@ func (s *Server) GetPublicKey(ctx context.Context, req *kmspb.GetPublicKeyReques
 		Algorithm:       kmspb.CryptoKeyVersion_CryptoKeyVersionAlgorithm(alg),
 		PemCrc32C:       crc32cValue([]byte(pemStr)),
 		ProtectionLevel: kmspb.ProtectionLevel_SOFTWARE,
+	}, nil
+}
+
+// Decapsulate recovers the shared secret from a ciphertext encapsulated
+// against a KEY_ENCAPSULATION version's public key.
+func (s *Server) Decapsulate(ctx context.Context, req *kmspb.DecapsulateRequest) (*kmspb.DecapsulateResponse, error) {
+	if err := requireField(req.Name, "name"); err != nil {
+		return nil, err
+	}
+	if len(req.Ciphertext) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "ciphertext is required")
+	}
+	if err := s.checkPermission(ctx, "Decapsulate", authz.NormalizeCryptoKeyVersionResource(req.Name)); err != nil {
+		return nil, err
+	}
+
+	if err := verifyCRC32C(req.Ciphertext, req.CiphertextCrc32C); err != nil {
+		return nil, err
+	}
+
+	secret, err := s.storage.Decapsulate(req.Name, req.Ciphertext)
+	if err != nil {
+		return nil, storageErr(err)
+	}
+
+	secretCrc32C := crc32cValue(secret).Value
+	return &kmspb.DecapsulateResponse{
+		Name:                     req.Name,
+		SharedSecret:             secret,
+		SharedSecretCrc32C:       &secretCrc32C,
+		VerifiedCiphertextCrc32C: req.CiphertextCrc32C != nil,
+		ProtectionLevel:          kmspb.ProtectionLevel_SOFTWARE,
 	}, nil
 }

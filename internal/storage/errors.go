@@ -43,6 +43,16 @@ func (e *ErrInvalidArgument) Error() string {
 	return e.Message
 }
 
+// ErrUnimplemented indicates a request Cloud KMS supports but the emulator
+// does not.
+type ErrUnimplemented struct {
+	Message string
+}
+
+func (e *ErrUnimplemented) Error() string {
+	return e.Message
+}
+
 // versionNotEnabled reports an operation on a version that is not ENABLED, in
 // the wording Cloud KMS uses, which clients match on.
 func versionNotEnabled(name string, state kmspb.CryptoKeyVersion_CryptoKeyVersionState) error {

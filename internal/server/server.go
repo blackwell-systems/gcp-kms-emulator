@@ -61,6 +61,7 @@ func storageErr(err error) error {
 	var alreadyExists *storage.ErrAlreadyExists
 	var precondition *storage.ErrFailedPrecondition
 	var invalidArg *storage.ErrInvalidArgument
+	var unimplemented *storage.ErrUnimplemented
 	switch {
 	case errors.As(err, &notFound):
 		return status.Error(codes.NotFound, err.Error())
@@ -70,6 +71,8 @@ func storageErr(err error) error {
 		return status.Error(codes.FailedPrecondition, err.Error())
 	case errors.As(err, &invalidArg):
 		return status.Error(codes.InvalidArgument, err.Error())
+	case errors.As(err, &unimplemented):
+		return status.Error(codes.Unimplemented, err.Error())
 	default:
 		return status.Error(codes.Internal, err.Error())
 	}
@@ -458,13 +461,4 @@ func (s *Server) RestoreCryptoKeyVersion(ctx context.Context, req *kmspb.Restore
 		return nil, storageErr(err)
 	}
 	return version, nil
-}
-
-// Decapsulate is a stub for KEM decapsulation (not yet supported).
-// TODO: Implement KEM support when needed.
-func (s *Server) Decapsulate(ctx context.Context, req *kmspb.DecapsulateRequest) (*kmspb.DecapsulateResponse, error) {
-	if err := requireField(req.Name, "name"); err != nil {
-		return nil, err
-	}
-	return nil, status.Error(codes.Unimplemented, "KEM not yet supported")
 }

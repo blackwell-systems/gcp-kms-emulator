@@ -135,8 +135,8 @@ func oaepHashFromAlgorithm(alg kmspb.CryptoKeyVersion_CryptoKeyVersionAlgorithm)
 }
 
 // AsymmetricSign signs a digest (or raw data) using the asymmetric private key of
-// the specified key version. It supports RSA PKCS1v15, ECDSA and Ed25519 signing
-// depending on the key version's algorithm.
+// the specified key version. It supports RSA PKCS1v15, ECDSA, Ed25519 and ML-DSA
+// signing depending on the key version's algorithm.
 //
 // If rawData is non-nil, the data is hashed internally using the algorithm's hash
 // function and used as the digest. Otherwise, digest and digestType are used directly.
@@ -164,6 +164,15 @@ func (s *Storage) AsymmetricSign(versionName string, digest []byte, digestType s
 	// EC_SIGN_ED25519 is pure EdDSA: it signs the raw data and takes no digest.
 	if version.Algorithm == kmspb.CryptoKeyVersion_EC_SIGN_ED25519 {
 		return signEd25519(version.AsymmetricKey.PrivateKeyDER, digestType, rawData)
+	}
+
+	// ML-DSA signs raw data (pure variants) or an external mu, never a
+	// SHA-2 digest.
+	if isMLDSAAlgorithm(version.Algorithm) {
+		return signMLDSA(version, digest, digestType, rawData)
+	}
+	if digestType == externalMuDigestType {
+		return nil, &ErrInvalidArgument{Message: fmt.Sprintf("digest.external_mu is supported only for ML-DSA external-mu algorithms, not %s", version.Algorithm)}
 	}
 
 	// If rawData is provided, hash it internally and derive digest/digestType.
@@ -277,22 +286,21 @@ func (s *Storage) AsymmetricDecrypt(versionName string, ciphertext []byte) ([]by
 }
 
 // GetPublicKey returns the PEM-encoded public key and algorithm for the specified
-// asymmetric key version. DISABLED versions are allowed to return their public key.
+// asymmetric key version, for a request that leaves public_key_format unset.
+// DISABLED versions are allowed to return their public key. Cloud KMS returns
+// an error for PQC algorithms when the format is unset; the emulator reports
+// it as INVALID_ARGUMENT.
 func (s *Storage) GetPublicKey(versionName string) (string, int32, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	cryptoKey, version := s.findKeyAndVersion(versionName)
-	if version == nil {
-		return "", 0, &ErrNotFound{Resource: versionName}
+	version, err := s.publicKeyVersion(versionName)
+	if err != nil {
+		return "", 0, err
 	}
 
-	if cryptoKey.Purpose != kmspb.CryptoKey_ASYMMETRIC_SIGN && cryptoKey.Purpose != kmspb.CryptoKey_ASYMMETRIC_DECRYPT {
-		return "", 0, incorrectPurpose(cryptoKey, "ASYMMETRIC_SIGN or ASYMMETRIC_DECRYPT")
-	}
-
-	if version.AsymmetricKey == nil {
-		return "", 0, &ErrFailedPrecondition{Message: fmt.Sprintf("crypto key version has no asymmetric key material: %s", versionName)}
+	if isPQCAlgorithm(version.Algorithm) {
+		return "", 0, &ErrInvalidArgument{Message: fmt.Sprintf("public_key_format is required for PQC algorithm %s; use NIST_PQC", version.Algorithm)}
 	}
 
 	return version.AsymmetricKey.PublicKeyPEM, int32(version.Algorithm), nil

@@ -19,7 +19,11 @@ import (
 )
 
 // AsymmetricKeyMaterial holds DER-encoded private key and PEM-encoded public key
-// for RSA and EC key versions.
+// for RSA, EC, Ed25519 and ML-DSA key versions.
+//
+// ML-KEM versions have no PKCS#8 or SPKI encoding: for them PrivateKeyDER
+// holds the raw 64-byte FIPS 203 seed and PublicKeyPEM is empty (see
+// generateMLKEMKeyMaterial).
 type AsymmetricKeyMaterial struct {
 	PrivateKeyDER []byte
 	PublicKeyPEM  string
@@ -40,7 +44,7 @@ type StoredImportJob struct {
 // generateKeyMaterial creates cryptographic key material for the given algorithm.
 // It returns at most one non-nil key value depending on the algorithm family:
 //   - symmetricKey for GOOGLE_SYMMETRIC_ENCRYPTION and AES_256_GCM
-//   - asymKey for RSA, EC and Ed25519 algorithms
+//   - asymKey for RSA, EC, Ed25519, ML-DSA and ML-KEM algorithms
 //   - hmacKey for HMAC algorithms
 func generateKeyMaterial(algorithm kmspb.CryptoKeyVersion_CryptoKeyVersionAlgorithm) (symmetricKey []byte, asymKey *AsymmetricKeyMaterial, hmacKey []byte, err error) {
 	switch algorithm {
@@ -88,6 +92,22 @@ func generateKeyMaterial(algorithm kmspb.CryptoKeyVersion_CryptoKeyVersionAlgori
 
 	case kmspb.CryptoKeyVersion_EC_SIGN_ED25519:
 		asymKey, err = generateEd25519KeyMaterial()
+		return nil, asymKey, nil, err
+
+	// Post-quantum signing algorithms (FIPS 204)
+	case kmspb.CryptoKeyVersion_PQ_SIGN_ML_DSA_44,
+		kmspb.CryptoKeyVersion_PQ_SIGN_ML_DSA_65,
+		kmspb.CryptoKeyVersion_PQ_SIGN_ML_DSA_87,
+		kmspb.CryptoKeyVersion_PQ_SIGN_ML_DSA_44_EXTERNAL_MU,
+		kmspb.CryptoKeyVersion_PQ_SIGN_ML_DSA_65_EXTERNAL_MU,
+		kmspb.CryptoKeyVersion_PQ_SIGN_ML_DSA_87_EXTERNAL_MU:
+		params, _ := mldsaParameters(algorithm)
+		asymKey, err = generateMLDSAKeyMaterial(params)
+		return nil, asymKey, nil, err
+
+	// Post-quantum key encapsulation (FIPS 203)
+	case kmspb.CryptoKeyVersion_ML_KEM_768, kmspb.CryptoKeyVersion_ML_KEM_1024:
+		asymKey, err = generateMLKEMKeyMaterial(algorithm)
 		return nil, asymKey, nil, err
 
 	// HMAC algorithms

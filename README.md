@@ -114,7 +114,7 @@ gcp-emulator start
 
 ## Supported Operations
 
-28 of the 33 Cloud KMS v1 methods are implemented, over both gRPC and REST, with real cryptography (Go standard library, plus `dcrd/secp256k1` for secp256k1).
+29 of the 35 Cloud KMS v1 methods are implemented, over both gRPC and REST, with real cryptography (Go standard library, plus `dcrd/secp256k1` for secp256k1). Building from source needs Go 1.27 or later, for the standard library's ML-DSA support.
 
 ### Key management
 - `CreateKeyRing`, `GetKeyRing`, `ListKeyRings`
@@ -131,26 +131,34 @@ gcp-emulator start
 |---------|------------|
 | `Encrypt`, `Decrypt` | `GOOGLE_SYMMETRIC_ENCRYPTION` (AES-256-GCM, with AAD) |
 | `RawEncrypt`, `RawDecrypt` | `AES_128_GCM`, `AES_256_GCM` |
-| `AsymmetricSign`, `GetPublicKey` | `RSA_SIGN_PKCS1_2048_SHA256`, `RSA_SIGN_PKCS1_3072_SHA256`, `RSA_SIGN_PKCS1_4096_SHA256`, `RSA_SIGN_PKCS1_4096_SHA512`, `EC_SIGN_P256_SHA256`, `EC_SIGN_P384_SHA384`, `EC_SIGN_SECP256K1_SHA256`, `EC_SIGN_ED25519` |
+| `AsymmetricSign`, `GetPublicKey` | `RSA_SIGN_PKCS1_2048_SHA256`, `RSA_SIGN_PKCS1_3072_SHA256`, `RSA_SIGN_PKCS1_4096_SHA256`, `RSA_SIGN_PKCS1_4096_SHA512`, `EC_SIGN_P256_SHA256`, `EC_SIGN_P384_SHA384`, `EC_SIGN_SECP256K1_SHA256`, `EC_SIGN_ED25519`, `PQ_SIGN_ML_DSA_44`, `PQ_SIGN_ML_DSA_65`, `PQ_SIGN_ML_DSA_87`, and their `_EXTERNAL_MU` variants |
 | `AsymmetricDecrypt`, `GetPublicKey` | `RSA_DECRYPT_OAEP_2048_SHA256`, `RSA_DECRYPT_OAEP_3072_SHA256`, `RSA_DECRYPT_OAEP_4096_SHA256`, `RSA_DECRYPT_OAEP_4096_SHA512`, and the `_SHA1` variants |
+| `Decapsulate`, `GetPublicKey` | `ML_KEM_768`, `ML_KEM_1024` |
 | `MacSign`, `MacVerify` | `HMAC_SHA1`, `HMAC_SHA224`, `HMAC_SHA256`, `HMAC_SHA384`, `HMAC_SHA512` (constant-time verification) |
 | `GenerateRandomBytes` | 1 to 1024 bytes |
 
-`AsymmetricSign` accepts either a `digest` or raw `data` (hashed by the emulator); Ed25519 takes `data` only. Using a key for the wrong purpose returns `FAILED_PRECONDITION`.
+`AsymmetricSign` accepts either a `digest` or raw `data` (hashed by the emulator); Ed25519 and pure ML-DSA take `data` only, and ML-DSA external-mu takes `digest.external_mu` only. Using a key for the wrong purpose returns `FAILED_PRECONDITION`.
 
 ### Key import
-- `CreateImportJob`, `GetImportJob`, `ListImportJobs`, `ImportCryptoKeyVersion` (RSA-OAEP key wrapping)
+- `CreateImportJob`, `GetImportJob`, `ListImportJobs`, `ImportCryptoKeyVersion`, with the six RSA import methods. The wrapping key is the size the method names (3072 or 4096 bits), and the wrapped key must use the method's [Cloud KMS format](https://docs.cloud.google.com/kms/docs/key-wrapping):
+  - `RSA_OAEP_{3072,4096}_{SHA1,SHA256}_AES_256`: an ephemeral AES-256 key encrypted with RSA-OAEP (the named hash for OAEP and MGF1), followed by the target key wrapped with AES-KWP (RFC 5649), as produced by gcloud, Tink or PKCS #11 `CKM_RSA_AES_KEY_WRAP`
+  - `RSA_OAEP_{3072,4096}_SHA256`: the target key encrypted directly with RSA-OAEP (SHA-256)
+- Importable algorithms and the key material each requires, as plain bytes: `GOOGLE_SYMMETRIC_ENCRYPTION` (32 bytes, `ENCRYPT_DECRYPT` keys), `AES_128_GCM` (16) and `AES_256_GCM` (32) for `RAW_ENCRYPT_DECRYPT` keys, and `HMAC_SHA1/224/256/384/512` (20, 28, 32, 48 or 64 bytes) for `MAC` keys. The wrong length, or an algorithm the key's purpose cannot use, returns `INVALID_ARGUMENT`.
+- Importing asymmetric keys (PKCS #8) and other algorithms is not supported and returns `UNIMPLEMENTED`
+- The quantum-safe `HPKE_KEM_*` import methods return `UNIMPLEMENTED` from `CreateImportJob`
 
 ### Data integrity (CRC32C)
 Every cryptographic method follows Google's [data integrity guidelines](https://cloud.google.com/kms/docs/data-integrity-guidelines):
 - Request checksums (`plaintext_crc32c`, `ciphertext_crc32c`, `additional_authenticated_data_crc32c`, `digest_crc32c`, `data_crc32c`, `mac_crc32c`, and the raw-operation fields) are verified; a mismatch returns `INVALID_ARGUMENT`.
-- Responses carry CRC32C checksums of their outputs (`ciphertext_crc32c`, `plaintext_crc32c`, `signature_crc32c`, `mac_crc32c`, `pem_crc32c`, ...) and set the `verified_*_crc32c` flags for each checksum that was checked. `MacVerify` sets `verified_success_integrity`.
+- Responses carry CRC32C checksums of their outputs (`ciphertext_crc32c`, `plaintext_crc32c`, `signature_crc32c`, `mac_crc32c`, `pem_crc32c`, `shared_secret_crc32c`, `public_key.crc32c_checksum`, ...) and set the `verified_*_crc32c` flags for each checksum that was checked. `MacVerify` sets `verified_success_integrity`.
 
 ### Error codes
 Errors a caller can cause return the status code Cloud KMS uses for them, so a client can tell a bad request from a fault:
 - `NOT_FOUND` and `ALREADY_EXISTS` for missing or duplicate resources
 - `FAILED_PRECONDITION` for a disabled or destroyed version, a key with no enabled primary version, or the wrong key purpose
-- `INVALID_ARGUMENT` for an invalid ciphertext or AAD, a CRC32C mismatch, an invalid page token, or an out-of-range length
+- `INVALID_ARGUMENT` for an invalid ciphertext or AAD, a CRC32C mismatch, an invalid page token, an out-of-range length, a `public_key_format` the algorithm does not support, or an algorithm the key's purpose cannot use
+
+- `UNIMPLEMENTED` for methods, import methods and imported algorithms the emulator does not implement
 
 `INTERNAL` is reserved for faults inside the emulator.
 
@@ -195,6 +203,47 @@ curl -X POST "http://localhost:8080/v1/projects/my-project/locations/global/keyR
   -d '{"data": "aGVsbG8="}'
 ```
 
+### Post-quantum cryptography
+
+Cloud KMS offers the NIST post-quantum algorithms (see [Key purposes and algorithms](https://docs.cloud.google.com/kms/docs/algorithms)). The emulator implements the ones the Go standard library provides, so you can test a move off RSA or EC keys locally:
+
+| Cloud KMS algorithm | Purpose | Methods | Emulator |
+|---|---|---|---|
+| `ML_KEM_768`, `ML_KEM_1024` | `KEY_ENCAPSULATION` | `GetPublicKey`, `Decapsulate` | Supported |
+| `KEM_XWING` | `KEY_ENCAPSULATION` | `GetPublicKey`, `Decapsulate` | Not yet |
+| `PQ_SIGN_ML_DSA_44`, `PQ_SIGN_ML_DSA_65`, `PQ_SIGN_ML_DSA_87` | `ASYMMETRIC_SIGN` | `AsymmetricSign` (`data`), `GetPublicKey` | Supported |
+| `PQ_SIGN_ML_DSA_{44,65,87}_EXTERNAL_MU` | `ASYMMETRIC_SIGN` | `AsymmetricSign` (`digest.external_mu`), `GetPublicKey` | Supported |
+| `PQ_SIGN_SLH_DSA_SHA2_128S` | `ASYMMETRIC_SIGN` | `AsymmetricSign` (`data`), `GetPublicKey` | Not yet |
+| `PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256` | `ASYMMETRIC_SIGN` | `AsymmetricSign` (`digest`), `GetPublicKey` | Not yet |
+| `HPKE_KEM_ML_KEM_768/1024_HKDF_SHA256_AES_256_GCM`, `HPKE_KEM_XWING_HKDF_SHA256_AES_256_GCM` | import methods | `CreateImportJob`, `ImportCryptoKeyVersion` | Not yet (`UNIMPLEMENTED`) |
+
+Cloud KMS lists its key encapsulation algorithms as Preview; check the [release notes](https://docs.cloud.google.com/kms/docs/release-notes) for the current launch stage.
+
+What differs from RSA and EC keys:
+
+- **`ML_KEM_768`, `ML_KEM_1024`** (FIPS 203): keys with purpose `KEY_ENCAPSULATION`. Fetch the public key with `GetPublicKey`, encapsulate on the client (for example with Go's `crypto/mlkem`), and recover the shared secret with `Decapsulate`.
+- **`PQ_SIGN_ML_DSA_44`, `PQ_SIGN_ML_DSA_65`, `PQ_SIGN_ML_DSA_87`** (FIPS 204): keys with purpose `ASYMMETRIC_SIGN`. They sign raw `data` with an empty context, randomized. A `digest` returns `INVALID_ARGUMENT`.
+- **`PQ_SIGN_ML_DSA_{44,65,87}_EXTERNAL_MU`**: sign a 64-byte message representative computed by the caller, sent as `digest.external_mu`. The result is an ordinary ML-DSA signature of the original message. `data`, a SHA-2 digest or a mu of the wrong length returns `INVALID_ARGUMENT`.
+- **Public key formats**: PQC keys require `public_key_format`; leaving it unset returns `INVALID_ARGUMENT`. `NIST_PQC` returns the FIPS 203/204 encoding for ML-KEM and ML-DSA. ML-DSA keys also offer `PEM` and `DER` (SPKI, RFC 9881). Any explicit format returns the key in the `public_key` field rather than `pem`. Classical keys accept `PEM` and `DER`, and reject `NIST_PQC`.
+- ML-KEM algorithms must use `KEY_ENCAPSULATION`, ML-DSA algorithms must use `ASYMMETRIC_SIGN`, and `KEY_ENCAPSULATION` keys must use a KEM algorithm; other combinations return `INVALID_ARGUMENT` when the key or version is created.
+- Google does not document the status codes for several of these rejections. The emulator uses `INVALID_ARGUMENT` for them.
+
+```bash
+curl -X POST "http://localhost:8080/v1/projects/my-project/locations/global/keyRings/my-keyring/cryptoKeys?cryptoKeyId=kem-key" \
+  -H "Content-Type: application/json" \
+  -d '{"purpose": "KEY_ENCAPSULATION", "versionTemplate": {"algorithm": "ML_KEM_768"}}'
+
+# public key bytes are base64-encoded in publicKey.data
+curl "http://localhost:8080/v1/projects/my-project/locations/global/keyRings/my-keyring/cryptoKeys/kem-key/cryptoKeyVersions/1/publicKey?publicKeyFormat=NIST_PQC"
+
+# ciphertext from client-side encapsulation, base64-encoded
+curl -X POST "http://localhost:8080/v1/projects/my-project/locations/global/keyRings/my-keyring/cryptoKeys/kem-key/cryptoKeyVersions/1:decapsulate" \
+  -H "Content-Type: application/json" \
+  -d '{"ciphertext": "..."}'
+```
+
+The emulator uses real cryptography, but its keys live in memory, or in a plaintext state file when `GCP_KMS_DATA_DIR` is set. Use it to test code, not to protect data, post-quantum or otherwise.
+
 ### Version State Transitions
 ```
 PENDING_GENERATION → ENABLED → DISABLED → DESTROY_SCHEDULED → DESTROYED
@@ -203,9 +252,10 @@ PENDING_GENERATION → ENABLED → DISABLED → DESTROY_SCHEDULED → DESTROYED
 ```
 
 ### Not Yet Implemented
-- `Decapsulate` (key encapsulation) returns `UNIMPLEMENTED`
-- `DeleteCryptoKey`, `DeleteCryptoKeyVersion`, `GetRetiredResource`, `ListRetiredResources`
-- RSA-PSS, raw PKCS#1 and post-quantum signing algorithms
+- `DeleteCryptoKey`, `DeleteCryptoKeyVersion`, `GetRetiredResource`, `ListRetiredResources`, `ImportTrustedKeyWrappedCryptoKeyVersion`, `ExportTrustedKeyWrappedCryptoKeyVersion`
+- RSA-PSS and raw PKCS#1 signing algorithms
+- SLH-DSA (`PQ_SIGN_SLH_DSA_SHA2_128S`, `PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256`) and X-Wing (`KEM_XWING`), which the Go standard library does not implement
+- The quantum-safe `HPKE_KEM_*` key import methods
 - `HSM` and `EXTERNAL` protection levels: every key is `SOFTWARE`
 
 ## Quick Start

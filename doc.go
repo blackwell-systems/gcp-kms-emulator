@@ -68,9 +68,9 @@
 //
 // # Coverage
 //
-// Currently implements 14 of ~26 KMS methods (54% coverage), focused on complete
-// key management and lifecycle operations. Does not implement asymmetric operations,
-// MAC operations, key import/export, or raw encryption operations.
+// Implements 29 of the 35 KMS v1 methods: key and version management, symmetric,
+// raw, asymmetric (RSA, ECDSA, Ed25519, ML-DSA) and MAC operations, ML-KEM
+// Decapsulate, key import and random bytes. The README lists what remains.
 //
 // # Architecture
 //

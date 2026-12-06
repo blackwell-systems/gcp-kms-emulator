@@ -26,10 +26,11 @@ The KMS emulator provides complete key management and lifecycle operations with 
 - **Decrypt**: AES-256-GCM symmetric decryption with version-aware key selection
 
 ### Asymmetric Operations
-- **AsymmetricSign**: sign a `digest` (RSA PKCS#1, ECDSA P-256/P-384/secp256k1) or raw `data`; Ed25519 signs raw `data` only. `data` and `digest` cannot both be set
+- **AsymmetricSign**: sign a `digest` (RSA PKCS#1, ECDSA P-256/P-384/secp256k1) or raw `data`; Ed25519 and pure ML-DSA sign raw `data` only; ML-DSA external-mu signs `digest.external_mu` only. `data` and `digest` cannot both be set
 - **AsymmetricDecrypt**: RSA OAEP decryption
-- **GetPublicKey**: PEM public key for any asymmetric version
-- Algorithms: `RSA_SIGN_PKCS1_{2048,3072,4096}_SHA256`, `RSA_SIGN_PKCS1_4096_SHA512`, `RSA_DECRYPT_OAEP_{2048,3072,4096}_{SHA1,SHA256}`, `RSA_DECRYPT_OAEP_4096_SHA512`, `EC_SIGN_P256_SHA256`, `EC_SIGN_P384_SHA384`, `EC_SIGN_SECP256K1_SHA256`, `EC_SIGN_ED25519`
+- **GetPublicKey**: PEM public key for classical versions; with `public_key_format`, `PEM`, `DER` or `NIST_PQC` in the `public_key` field (PQC keys require a format)
+- **Decapsulate**: ML-KEM key encapsulation (`KEY_ENCAPSULATION` purpose)
+- Algorithms: `RSA_SIGN_PKCS1_{2048,3072,4096}_SHA256`, `RSA_SIGN_PKCS1_4096_SHA512`, `RSA_DECRYPT_OAEP_{2048,3072,4096}_{SHA1,SHA256}`, `RSA_DECRYPT_OAEP_4096_SHA512`, `EC_SIGN_P256_SHA256`, `EC_SIGN_P384_SHA384`, `EC_SIGN_SECP256K1_SHA256`, `EC_SIGN_ED25519`, `PQ_SIGN_ML_DSA_{44,65,87}`, `PQ_SIGN_ML_DSA_{44,65,87}_EXTERNAL_MU`, `ML_KEM_768`, `ML_KEM_1024`
 
 ### MAC, Raw Encryption and Random Bytes
 - **MacSign / MacVerify**: `HMAC_SHA1`, `HMAC_SHA224`, `HMAC_SHA256`, `HMAC_SHA384`, `HMAC_SHA512`
@@ -37,7 +38,7 @@ The KMS emulator provides complete key management and lifecycle operations with 
 - **GenerateRandomBytes**: random byte generation
 
 ### Import
-- **CreateImportJob / GetImportJob / ListImportJobs / ImportCryptoKeyVersion**: import wrapped symmetric key material
+- **CreateImportJob / GetImportJob / ListImportJobs / ImportCryptoKeyVersion**: import wrapped symmetric key material with the six RSA import methods, in the Cloud KMS wrapping format for each (RSA-AES with AES-KWP, or direct RSA-OAEP)
 
 ### Other
 - **RestoreCryptoKeyVersion**: restore a version scheduled for destruction
@@ -191,6 +192,7 @@ Bidirectional transitions between ENABLED and DISABLED supported.
 
 ## Not Yet Implemented
 
-- Decapsulate (KEM)
+- SLH-DSA and X-Wing (`KEM_XWING`) post-quantum algorithms
+- Quantum-safe `HPKE_KEM_*` key import methods (`CreateImportJob` returns `UNIMPLEMENTED`)
 - Importing asymmetric (RSA/EC/Ed25519) key material
 - HSM and external protection levels (all keys are SOFTWARE)

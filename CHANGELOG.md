@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Post-quantum key encapsulation: `ML_KEM_768` and `ML_KEM_1024` keys with the `KEY_ENCAPSULATION` purpose, and the `Decapsulate` method (previously `UNIMPLEMENTED`), over gRPC and REST, with CRC32C integrity fields
+- Post-quantum signing: `PQ_SIGN_ML_DSA_44`, `PQ_SIGN_ML_DSA_65` and `PQ_SIGN_ML_DSA_87` sign raw `data`; their `_EXTERNAL_MU` variants sign a caller-computed message representative sent as `digest.external_mu`
+- `GetPublicKey` honors `public_key_format`: `NIST_PQC` for ML-KEM and ML-DSA, `PEM` and `DER` for ML-DSA and classical keys, returned in the `public_key` field. PQC keys require a format, as in Cloud KMS.
+- ML-KEM and ML-DSA keys persist across restarts with `GCP_KMS_DATA_DIR`
+
+### Fixed
+
+- `CreateImportJob` issues a wrapping key of the size the import method names (3072 or 4096 bits); it always issued RSA-2048. Wrapping keys are now generated without holding the storage lock, so a slow 4096-bit generation does not stall other requests.
+- `CreateImportJob` with no `import_method` returns `INVALID_ARGUMENT`, since Cloud KMS requires the field
+- `ImportCryptoKeyVersion` unwraps keys in the format the import job's method defines, so keys wrapped by gcloud, Tink or Google's documented OpenSSL steps now import:
+  - `RSA_OAEP_*_SHA1_AES_256` and `RSA_OAEP_*_SHA256_AES_256`: RSA-OAEP of an ephemeral AES-256 key (SHA-1 or SHA-256 for both OAEP and MGF1) followed by AES-KWP (RFC 5649) of the target key
+  - `RSA_OAEP_*_SHA256`: the target key encrypted directly with RSA-OAEP SHA-256
+
+  **Breaking:** the emulator used to expect every method's wrapped key to be the target key encrypted directly with RSA-OAEP SHA-256. Code that wraps keys that way for an `*_AES_256` method must switch to the RSA-AES format, as Cloud KMS requires, or use `RSA_OAEP_3072_SHA256` / `RSA_OAEP_4096_SHA256`.
+
+- `ImportCryptoKeyVersion` checks the unwrapped key material against the algorithm, as Cloud KMS does: 32 bytes for `GOOGLE_SYMMETRIC_ENCRYPTION`, 16 or 32 for `AES_128_GCM` / `AES_256_GCM`, and the hash output length for HMAC. The wrong length, or an algorithm the key's purpose cannot use, returns `INVALID_ARGUMENT`; both used to create a version that failed only when used.
+- `ImportCryptoKeyVersion` of an asymmetric or otherwise unsupported algorithm returns `UNIMPLEMENTED`; it used to create a version holding the key as unusable symmetric material
+- Imported HMAC keys work with `MacSign` and `MacVerify`; they were stored where MAC operations did not look, so every MAC call failed with `FAILED_PRECONDITION`
+
+### Changed
+
+- Requires Go 1.27 (for `crypto/mldsa`); the Docker build image is now `golang:1.27-alpine`
+- `cloud.google.com/go/kms` upgraded from v1.27.0 to v1.37.0, which adds `Digest.external_mu`; this also upgrades `google.golang.org/grpc` to v1.84.0
+- `CreateImportJob` rejects the quantum-safe import methods (`HPKE_KEM_ML_KEM_768_HKDF_SHA256_AES_256_GCM`, `HPKE_KEM_ML_KEM_1024_HKDF_SHA256_AES_256_GCM`, `HPKE_KEM_XWING_HKDF_SHA256_AES_256_GCM`) with `UNIMPLEMENTED`. The upgraded SDK makes them selectable, and the emulator would otherwise have issued an RSA wrapping key labelled with the HPKE method.
+- Creating a key or version whose algorithm its purpose cannot use (an ML-KEM algorithm outside `KEY_ENCAPSULATION`, an ML-DSA algorithm outside `ASYMMETRIC_SIGN`, or a `KEY_ENCAPSULATION` key with a non-ML-KEM algorithm) returns `INVALID_ARGUMENT`
+
 ## [0.10.2] - 2026-11-03
 
 ### Fixed

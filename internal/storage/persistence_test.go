@@ -251,7 +251,7 @@ func TestPersistence_ImportJobSurvivesRestart(t *testing.T) {
 		t.Fatalf("CreateKeyRing failed: %v", err)
 	}
 	keyName := mustCreateKey(t, original, "imported", kmspb.CryptoKey_ENCRYPT_DECRYPT, kmspb.CryptoKeyVersion_GOOGLE_SYMMETRIC_ENCRYPTION)
-	importJob, err := original.CreateImportJob(persistenceTestKeyRing, "job", int32(kmspb.ImportJob_RSA_OAEP_3072_SHA1_AES_256), int32(kmspb.ProtectionLevel_SOFTWARE))
+	importJob, err := original.CreateImportJob(persistenceTestKeyRing, "job", int32(kmspb.ImportJob_RSA_OAEP_3072_SHA256), int32(kmspb.ProtectionLevel_SOFTWARE))
 	if err != nil {
 		t.Fatalf("CreateImportJob failed: %v", err)
 	}

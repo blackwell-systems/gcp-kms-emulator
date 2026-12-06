@@ -226,6 +226,9 @@ func (s *Storage) CreateCryptoKey(keyringName, keyID string, purpose kmspb.Crypt
 	if versionTemplate != nil && versionTemplate.Algorithm != kmspb.CryptoKeyVersion_CRYPTO_KEY_VERSION_ALGORITHM_UNSPECIFIED {
 		algorithm = versionTemplate.Algorithm
 	}
+	if err := validatePurposeAlgorithm(purpose, algorithm); err != nil {
+		return nil, err
+	}
 
 	// Generate key material based on algorithm
 	symmetricKey, asymKey, hmacKey, err := generateKeyMaterial(algorithm)
@@ -449,6 +452,9 @@ func (s *Storage) CreateCryptoKeyVersion(keyName string, req *kmspb.CryptoKeyVer
 	// If req specifies an algorithm, override the template algorithm
 	if req != nil && req.Algorithm != kmspb.CryptoKeyVersion_CRYPTO_KEY_VERSION_ALGORITHM_UNSPECIFIED {
 		algorithm = req.Algorithm
+	}
+	if err := validatePurposeAlgorithm(cryptoKey.Purpose, algorithm); err != nil {
+		return nil, err
 	}
 
 	symmetricKey, asymKey, hmacKey, err := generateKeyMaterial(algorithm)

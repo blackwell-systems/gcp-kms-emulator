@@ -26,6 +26,9 @@ func (s *Server) CreateImportJob(ctx context.Context, req *kmspb.CreateImportJob
 	if err := s.checkPermission(ctx, "CreateImportJob", authz.NormalizeKeyRingResource(req.Parent)); err != nil {
 		return nil, err
 	}
+	if isHPKEImportMethod(req.ImportJob.ImportMethod) {
+		return nil, status.Errorf(codes.Unimplemented, "import method %s is not supported by the emulator; use an RSA_OAEP import method", req.ImportJob.ImportMethod)
+	}
 
 	stored, err := s.storage.CreateImportJob(
 		req.Parent,
@@ -137,5 +140,20 @@ func storedImportJobToProto(stored *storage.StoredImportJob) *kmspb.ImportJob {
 		PublicKey: &kmspb.ImportJob_WrappingPublicKey{
 			Pem: stored.PublicKeyPEM,
 		},
+	}
+}
+
+// isHPKEImportMethod reports whether m is one of the quantum-safe HPKE import
+// methods. Cloud KMS supports them, but the emulator only issues RSA wrapping
+// keys, so it rejects these with UNIMPLEMENTED rather than returning an RSA
+// key labelled with an HPKE method.
+func isHPKEImportMethod(m kmspb.ImportJob_ImportMethod) bool {
+	switch m {
+	case kmspb.ImportJob_HPKE_KEM_ML_KEM_768_HKDF_SHA256_AES_256_GCM,
+		kmspb.ImportJob_HPKE_KEM_ML_KEM_1024_HKDF_SHA256_AES_256_GCM,
+		kmspb.ImportJob_HPKE_KEM_XWING_HKDF_SHA256_AES_256_GCM:
+		return true
+	default:
+		return false
 	}
 }
