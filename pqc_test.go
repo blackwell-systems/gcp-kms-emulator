@@ -437,12 +437,15 @@ func TestIntegration_PQC_PurposeAndAlgorithmMismatch(t *testing.T) {
 		})
 	}
 
-	// X-Wing is a valid KEM algorithm the emulator does not implement: it is
-	// reported as unsupported, not as a purpose mismatch.
-	err := create("kem-xwing", kmspb.CryptoKey_KEY_ENCAPSULATION, &kmspb.CryptoKeyVersionTemplate{Algorithm: kmspb.CryptoKeyVersion_KEM_XWING})
+	// The pre-hash SLH-DSA variant is valid in Cloud KMS but not implemented:
+	// it is reported as unsupported, not as a purpose mismatch.
+	err := create("hash-slh-dsa", kmspb.CryptoKey_ASYMMETRIC_SIGN, &kmspb.CryptoKeyVersionTemplate{Algorithm: kmspb.CryptoKeyVersion_PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256})
 	if err == nil || status.Code(err) == codes.InvalidArgument || !strings.Contains(err.Error(), "unsupported algorithm") {
-		t.Fatalf("KEM_XWING: err = %v, want an unsupported-algorithm error", err)
+		t.Fatalf("PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256: err = %v, want an unsupported-algorithm error", err)
 	}
+	// X-Wing and SLH-DSA need the matching purpose.
+	requireCode(t, create("sign-xwing", kmspb.CryptoKey_ASYMMETRIC_SIGN, &kmspb.CryptoKeyVersionTemplate{Algorithm: kmspb.CryptoKeyVersion_KEM_XWING}), codes.InvalidArgument)
+	requireCode(t, create("kem-slh-dsa", kmspb.CryptoKey_KEY_ENCAPSULATION, &kmspb.CryptoKeyVersionTemplate{Algorithm: kmspb.CryptoKeyVersion_PQ_SIGN_SLH_DSA_SHA2_128S}), codes.InvalidArgument)
 
 	kemKey := createPQCKey(t, client, ring, kmspb.CryptoKey_KEY_ENCAPSULATION, kmspb.CryptoKeyVersion_ML_KEM_768)
 	_, err = client.CreateCryptoKeyVersion(ctx, &kmspb.CreateCryptoKeyVersionRequest{

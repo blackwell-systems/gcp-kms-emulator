@@ -21,9 +21,10 @@ import (
 // AsymmetricKeyMaterial holds DER-encoded private key and PEM-encoded public key
 // for RSA, EC, Ed25519 and ML-DSA key versions.
 //
-// ML-KEM versions have no PKCS#8 or SPKI encoding: for them PrivateKeyDER
-// holds the raw 64-byte FIPS 203 seed and PublicKeyPEM is empty (see
-// generateMLKEMKeyMaterial).
+// ML-KEM, X-Wing and SLH-DSA versions are not stored as PKCS#8 or SPKI: for
+// them PrivateKeyDER holds the raw private key or seed and PublicKeyPEM is
+// empty (see generateMLKEMKeyMaterial, generateXWingKeyMaterial and
+// generateSLHDSAKeyMaterial).
 type AsymmetricKeyMaterial struct {
 	PrivateKeyDER []byte
 	PublicKeyPEM  string
@@ -44,7 +45,7 @@ type StoredImportJob struct {
 // generateKeyMaterial creates cryptographic key material for the given algorithm.
 // It returns at most one non-nil key value depending on the algorithm family:
 //   - symmetricKey for GOOGLE_SYMMETRIC_ENCRYPTION and AES_256_GCM
-//   - asymKey for RSA, EC, Ed25519, ML-DSA and ML-KEM algorithms
+//   - asymKey for RSA, EC, Ed25519, ML-DSA, SLH-DSA, ML-KEM and X-Wing algorithms
 //   - hmacKey for HMAC algorithms
 func generateKeyMaterial(algorithm kmspb.CryptoKeyVersion_CryptoKeyVersionAlgorithm) (symmetricKey []byte, asymKey *AsymmetricKeyMaterial, hmacKey []byte, err error) {
 	switch algorithm {
@@ -105,9 +106,19 @@ func generateKeyMaterial(algorithm kmspb.CryptoKeyVersion_CryptoKeyVersionAlgori
 		asymKey, err = generateMLDSAKeyMaterial(params)
 		return nil, asymKey, nil, err
 
+	// Post-quantum signing (FIPS 205), pure variant only
+	case kmspb.CryptoKeyVersion_PQ_SIGN_SLH_DSA_SHA2_128S:
+		asymKey, err = generateSLHDSAKeyMaterial()
+		return nil, asymKey, nil, err
+
 	// Post-quantum key encapsulation (FIPS 203)
 	case kmspb.CryptoKeyVersion_ML_KEM_768, kmspb.CryptoKeyVersion_ML_KEM_1024:
 		asymKey, err = generateMLKEMKeyMaterial(algorithm)
+		return nil, asymKey, nil, err
+
+	// Hybrid key encapsulation (X25519 + ML-KEM-768)
+	case kmspb.CryptoKeyVersion_KEM_XWING:
+		asymKey, err = generateXWingKeyMaterial()
 		return nil, asymKey, nil, err
 
 	// HMAC algorithms

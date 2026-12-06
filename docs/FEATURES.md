@@ -29,8 +29,8 @@ The KMS emulator provides complete key management and lifecycle operations with 
 - **AsymmetricSign**: sign a `digest` (RSA PKCS#1, ECDSA P-256/P-384/secp256k1) or raw `data`; Ed25519 and pure ML-DSA sign raw `data` only; ML-DSA external-mu signs `digest.external_mu` only. `data` and `digest` cannot both be set
 - **AsymmetricDecrypt**: RSA OAEP decryption
 - **GetPublicKey**: PEM public key for classical versions; with `public_key_format`, `PEM`, `DER` or `NIST_PQC` in the `public_key` field (PQC keys require a format)
-- **Decapsulate**: ML-KEM key encapsulation (`KEY_ENCAPSULATION` purpose)
-- Algorithms: `RSA_SIGN_PKCS1_{2048,3072,4096}_SHA256`, `RSA_SIGN_PKCS1_4096_SHA512`, `RSA_DECRYPT_OAEP_{2048,3072,4096}_{SHA1,SHA256}`, `RSA_DECRYPT_OAEP_4096_SHA512`, `EC_SIGN_P256_SHA256`, `EC_SIGN_P384_SHA384`, `EC_SIGN_SECP256K1_SHA256`, `EC_SIGN_ED25519`, `PQ_SIGN_ML_DSA_{44,65,87}`, `PQ_SIGN_ML_DSA_{44,65,87}_EXTERNAL_MU`, `ML_KEM_768`, `ML_KEM_1024`
+- **Decapsulate**: ML-KEM and X-Wing key encapsulation (`KEY_ENCAPSULATION` purpose)
+- Algorithms: `RSA_SIGN_PKCS1_{2048,3072,4096}_SHA256`, `RSA_SIGN_PKCS1_4096_SHA512`, `RSA_DECRYPT_OAEP_{2048,3072,4096}_{SHA1,SHA256}`, `RSA_DECRYPT_OAEP_4096_SHA512`, `EC_SIGN_P256_SHA256`, `EC_SIGN_P384_SHA384`, `EC_SIGN_SECP256K1_SHA256`, `EC_SIGN_ED25519`, `PQ_SIGN_ML_DSA_{44,65,87}`, `PQ_SIGN_ML_DSA_{44,65,87}_EXTERNAL_MU`, `PQ_SIGN_SLH_DSA_SHA2_128S`, `ML_KEM_768`, `ML_KEM_1024`, `KEM_XWING`
 
 ### MAC, Raw Encryption and Random Bytes
 - **MacSign / MacVerify**: `HMAC_SHA1`, `HMAC_SHA224`, `HMAC_SHA256`, `HMAC_SHA384`, `HMAC_SHA512`
@@ -192,7 +192,7 @@ Bidirectional transitions between ENABLED and DISABLED supported.
 
 ## Not Yet Implemented
 
-- SLH-DSA and X-Wing (`KEM_XWING`) post-quantum algorithms
+- Pre-hash SLH-DSA (`PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256`)
 - Quantum-safe `HPKE_KEM_*` key import methods (`CreateImportJob` returns `UNIMPLEMENTED`)
 - Importing asymmetric (RSA/EC/Ed25519) key material
 - HSM and external protection levels (all keys are SOFTWARE)

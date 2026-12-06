@@ -11,8 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Post-quantum key encapsulation: `ML_KEM_768` and `ML_KEM_1024` keys with the `KEY_ENCAPSULATION` purpose, and the `Decapsulate` method (previously `UNIMPLEMENTED`), over gRPC and REST, with CRC32C integrity fields
 - Post-quantum signing: `PQ_SIGN_ML_DSA_44`, `PQ_SIGN_ML_DSA_65` and `PQ_SIGN_ML_DSA_87` sign raw `data`; their `_EXTERNAL_MU` variants sign a caller-computed message representative sent as `digest.external_mu`
-- `GetPublicKey` honors `public_key_format`: `NIST_PQC` for ML-KEM and ML-DSA, `PEM` and `DER` for ML-DSA and classical keys, returned in the `public_key` field. PQC keys require a format, as in Cloud KMS.
-- ML-KEM and ML-DSA keys persist across restarts with `GCP_KMS_DATA_DIR`
+- `GetPublicKey` honors `public_key_format`: `NIST_PQC` for ML-KEM, ML-DSA and SLH-DSA, `XWING_RAW_BYTES` for X-Wing, `PEM` and `DER` for ML-DSA and classical keys, returned in the `public_key` field. PQC keys require a format, as in Cloud KMS.
+- Hybrid key encapsulation: `KEM_XWING` (X25519 plus ML-KEM-768) keys with the `KEY_ENCAPSULATION` purpose, `GetPublicKey` in the `XWING_RAW_BYTES` format, and `Decapsulate`. Interoperates with Go's `crypto/hpke` `MLKEM768X25519` and with `cloudflare/circl`.
+- Hash-based signing: `PQ_SIGN_SLH_DSA_SHA2_128S` (pure SLH-DSA, FIPS 205) signs raw `data`; its public key is exported as `NIST_PQC`. The pre-hash `PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256` is not supported.
+- ML-KEM, ML-DSA, X-Wing and SLH-DSA keys persist across restarts with `GCP_KMS_DATA_DIR`
+- Dependency: `github.com/cloudflare/circl` for SLH-DSA and X-Wing, which the Go standard library does not provide as raw primitives
 
 ### Fixed
 

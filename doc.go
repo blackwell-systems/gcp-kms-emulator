@@ -69,8 +69,8 @@
 // # Coverage
 //
 // Implements 29 of the 35 KMS v1 methods: key and version management, symmetric,
-// raw, asymmetric (RSA, ECDSA, Ed25519, ML-DSA) and MAC operations, ML-KEM
-// Decapsulate, key import and random bytes. The README lists what remains.
+// raw, asymmetric (RSA, ECDSA, Ed25519, ML-DSA, SLH-DSA) and MAC operations,
+// ML-KEM and X-Wing Decapsulate, key import and random bytes. The README lists what remains.
 //
 // # Architecture
 //

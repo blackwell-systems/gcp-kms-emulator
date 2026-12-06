@@ -114,7 +114,7 @@ gcp-emulator start
 
 ## Supported Operations
 
-29 of the 35 Cloud KMS v1 methods are implemented, over both gRPC and REST, with real cryptography (Go standard library, plus `dcrd/secp256k1` for secp256k1). Building from source needs Go 1.27 or later, for the standard library's ML-DSA support.
+29 of the 35 Cloud KMS v1 methods are implemented, over both gRPC and REST, with real cryptography (Go standard library, plus `dcrd/secp256k1` for secp256k1 and `cloudflare/circl` for SLH-DSA and X-Wing). Building from source needs Go 1.27 or later, for the standard library's ML-DSA support.
 
 ### Key management
 - `CreateKeyRing`, `GetKeyRing`, `ListKeyRings`
@@ -131,9 +131,9 @@ gcp-emulator start
 |---------|------------|
 | `Encrypt`, `Decrypt` | `GOOGLE_SYMMETRIC_ENCRYPTION` (AES-256-GCM, with AAD) |
 | `RawEncrypt`, `RawDecrypt` | `AES_128_GCM`, `AES_256_GCM` |
-| `AsymmetricSign`, `GetPublicKey` | `RSA_SIGN_PKCS1_2048_SHA256`, `RSA_SIGN_PKCS1_3072_SHA256`, `RSA_SIGN_PKCS1_4096_SHA256`, `RSA_SIGN_PKCS1_4096_SHA512`, `EC_SIGN_P256_SHA256`, `EC_SIGN_P384_SHA384`, `EC_SIGN_SECP256K1_SHA256`, `EC_SIGN_ED25519`, `PQ_SIGN_ML_DSA_44`, `PQ_SIGN_ML_DSA_65`, `PQ_SIGN_ML_DSA_87`, and their `_EXTERNAL_MU` variants |
+| `AsymmetricSign`, `GetPublicKey` | `RSA_SIGN_PKCS1_2048_SHA256`, `RSA_SIGN_PKCS1_3072_SHA256`, `RSA_SIGN_PKCS1_4096_SHA256`, `RSA_SIGN_PKCS1_4096_SHA512`, `EC_SIGN_P256_SHA256`, `EC_SIGN_P384_SHA384`, `EC_SIGN_SECP256K1_SHA256`, `EC_SIGN_ED25519`, `PQ_SIGN_ML_DSA_44`, `PQ_SIGN_ML_DSA_65`, `PQ_SIGN_ML_DSA_87`, and their `_EXTERNAL_MU` variants, `PQ_SIGN_SLH_DSA_SHA2_128S` |
 | `AsymmetricDecrypt`, `GetPublicKey` | `RSA_DECRYPT_OAEP_2048_SHA256`, `RSA_DECRYPT_OAEP_3072_SHA256`, `RSA_DECRYPT_OAEP_4096_SHA256`, `RSA_DECRYPT_OAEP_4096_SHA512`, and the `_SHA1` variants |
-| `Decapsulate`, `GetPublicKey` | `ML_KEM_768`, `ML_KEM_1024` |
+| `Decapsulate`, `GetPublicKey` | `ML_KEM_768`, `ML_KEM_1024`, `KEM_XWING` |
 | `MacSign`, `MacVerify` | `HMAC_SHA1`, `HMAC_SHA224`, `HMAC_SHA256`, `HMAC_SHA384`, `HMAC_SHA512` (constant-time verification) |
 | `GenerateRandomBytes` | 1 to 1024 bytes |
 
@@ -205,16 +205,16 @@ curl -X POST "http://localhost:8080/v1/projects/my-project/locations/global/keyR
 
 ### Post-quantum cryptography
 
-Cloud KMS offers the NIST post-quantum algorithms (see [Key purposes and algorithms](https://docs.cloud.google.com/kms/docs/algorithms)). The emulator implements the ones the Go standard library provides, so you can test a move off RSA or EC keys locally:
+Cloud KMS offers the NIST post-quantum algorithms (see [Key purposes and algorithms](https://docs.cloud.google.com/kms/docs/algorithms)). The emulator implements all but one of them, so you can test a move off RSA or EC keys locally:
 
 | Cloud KMS algorithm | Purpose | Methods | Emulator |
 |---|---|---|---|
 | `ML_KEM_768`, `ML_KEM_1024` | `KEY_ENCAPSULATION` | `GetPublicKey`, `Decapsulate` | Supported |
-| `KEM_XWING` | `KEY_ENCAPSULATION` | `GetPublicKey`, `Decapsulate` | Not yet |
+| `KEM_XWING` | `KEY_ENCAPSULATION` | `GetPublicKey`, `Decapsulate` | Supported |
 | `PQ_SIGN_ML_DSA_44`, `PQ_SIGN_ML_DSA_65`, `PQ_SIGN_ML_DSA_87` | `ASYMMETRIC_SIGN` | `AsymmetricSign` (`data`), `GetPublicKey` | Supported |
 | `PQ_SIGN_ML_DSA_{44,65,87}_EXTERNAL_MU` | `ASYMMETRIC_SIGN` | `AsymmetricSign` (`digest.external_mu`), `GetPublicKey` | Supported |
-| `PQ_SIGN_SLH_DSA_SHA2_128S` | `ASYMMETRIC_SIGN` | `AsymmetricSign` (`data`), `GetPublicKey` | Not yet |
-| `PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256` | `ASYMMETRIC_SIGN` | `AsymmetricSign` (`digest`), `GetPublicKey` | Not yet |
+| `PQ_SIGN_SLH_DSA_SHA2_128S` | `ASYMMETRIC_SIGN` | `AsymmetricSign` (`data`), `GetPublicKey` | Supported |
+| `PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256` | `ASYMMETRIC_SIGN` | `AsymmetricSign` (`digest`), `GetPublicKey` | Not yet (unsupported algorithm) |
 | `HPKE_KEM_ML_KEM_768/1024_HKDF_SHA256_AES_256_GCM`, `HPKE_KEM_XWING_HKDF_SHA256_AES_256_GCM` | import methods | `CreateImportJob`, `ImportCryptoKeyVersion` | Not yet (`UNIMPLEMENTED`) |
 
 Cloud KMS lists its key encapsulation algorithms as Preview; check the [release notes](https://docs.cloud.google.com/kms/docs/release-notes) for the current launch stage.
@@ -223,9 +223,11 @@ What differs from RSA and EC keys:
 
 - **`ML_KEM_768`, `ML_KEM_1024`** (FIPS 203): keys with purpose `KEY_ENCAPSULATION`. Fetch the public key with `GetPublicKey`, encapsulate on the client (for example with Go's `crypto/mlkem`), and recover the shared secret with `Decapsulate`.
 - **`PQ_SIGN_ML_DSA_44`, `PQ_SIGN_ML_DSA_65`, `PQ_SIGN_ML_DSA_87`** (FIPS 204): keys with purpose `ASYMMETRIC_SIGN`. They sign raw `data` with an empty context, randomized. A `digest` returns `INVALID_ARGUMENT`.
+- **`KEM_XWING`**: the X-Wing hybrid of X25519 and ML-KEM-768 ([draft-connolly-cfrg-xwing-kem](https://datatracker.ietf.org/doc/draft-connolly-cfrg-xwing-kem/)), with purpose `KEY_ENCAPSULATION`. It works like ML-KEM, but its public key is exported as `XWING_RAW_BYTES`. Go's `crypto/hpke` (`MLKEM768X25519`) and `cloudflare/circl` (`kem/xwing`) can encapsulate against it.
+- **`PQ_SIGN_SLH_DSA_SHA2_128S`** (FIPS 205): keys with purpose `ASYMMETRIC_SIGN`. They sign raw `data` with an empty context, randomized; a `digest` returns `INVALID_ARGUMENT`. Signatures are 7,856 bytes and signing takes a fraction of a second.
 - **`PQ_SIGN_ML_DSA_{44,65,87}_EXTERNAL_MU`**: sign a 64-byte message representative computed by the caller, sent as `digest.external_mu`. The result is an ordinary ML-DSA signature of the original message. `data`, a SHA-2 digest or a mu of the wrong length returns `INVALID_ARGUMENT`.
-- **Public key formats**: PQC keys require `public_key_format`; leaving it unset returns `INVALID_ARGUMENT`. `NIST_PQC` returns the FIPS 203/204 encoding for ML-KEM and ML-DSA. ML-DSA keys also offer `PEM` and `DER` (SPKI, RFC 9881). Any explicit format returns the key in the `public_key` field rather than `pem`. Classical keys accept `PEM` and `DER`, and reject `NIST_PQC`.
-- ML-KEM algorithms must use `KEY_ENCAPSULATION`, ML-DSA algorithms must use `ASYMMETRIC_SIGN`, and `KEY_ENCAPSULATION` keys must use a KEM algorithm; other combinations return `INVALID_ARGUMENT` when the key or version is created.
+- **Public key formats**: PQC keys require `public_key_format`; leaving it unset returns `INVALID_ARGUMENT`. `NIST_PQC` returns the FIPS 203/204/205 encoding for ML-KEM, ML-DSA and SLH-DSA, and `XWING_RAW_BYTES` the X-Wing encoding. ML-DSA keys also offer `PEM` and `DER` (SPKI, RFC 9881). Any explicit format returns the key in the `public_key` field rather than `pem`. Classical keys accept `PEM` and `DER`, and reject `NIST_PQC`.
+- ML-KEM and X-Wing algorithms must use `KEY_ENCAPSULATION`, ML-DSA and SLH-DSA algorithms must use `ASYMMETRIC_SIGN`, and `KEY_ENCAPSULATION` keys must use a KEM algorithm; other combinations return `INVALID_ARGUMENT` when the key or version is created.
 - Google does not document the status codes for several of these rejections. The emulator uses `INVALID_ARGUMENT` for them.
 
 ```bash
@@ -254,7 +256,7 @@ PENDING_GENERATION → ENABLED → DISABLED → DESTROY_SCHEDULED → DESTROYED
 ### Not Yet Implemented
 - `DeleteCryptoKey`, `DeleteCryptoKeyVersion`, `GetRetiredResource`, `ListRetiredResources`, `ImportTrustedKeyWrappedCryptoKeyVersion`, `ExportTrustedKeyWrappedCryptoKeyVersion`
 - RSA-PSS and raw PKCS#1 signing algorithms
-- SLH-DSA (`PQ_SIGN_SLH_DSA_SHA2_128S`, `PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256`) and X-Wing (`KEM_XWING`), which the Go standard library does not implement
+- Pre-hash SLH-DSA (`PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256`): it signs a caller-computed SHA-256 digest, which the SLH-DSA library the emulator uses (`cloudflare/circl`) cannot sign
 - The quantum-safe `HPKE_KEM_*` key import methods
 - `HSM` and `EXTERNAL` protection levels: every key is `SOFTWARE`
 

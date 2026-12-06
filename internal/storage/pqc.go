@@ -1,17 +1,21 @@
 // pqc.go provides the post-quantum algorithms the emulator supports: ML-KEM
-// (FIPS 203) key encapsulation through Decapsulate, ML-DSA (FIPS 204) signing
-// through AsymmetricSign, and public key export in the NIST PQC format.
+// (FIPS 203) and X-Wing key encapsulation through Decapsulate, ML-DSA (FIPS
+// 204) and SLH-DSA (FIPS 205) signing through AsymmetricSign, and public key
+// export in the NIST PQC and X-Wing formats.
 package storage
 
 import (
 	"crypto"
 	"crypto/mldsa"
 	"crypto/mlkem"
+	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
 
 	kmspb "cloud.google.com/go/kms/apiv1/kmspb"
+	"github.com/cloudflare/circl/kem/xwing"
+	"github.com/cloudflare/circl/sign/slhdsa"
 )
 
 // externalMuDigestType is the digestType AsymmetricSign receives for the
@@ -61,26 +65,48 @@ func isMLKEMAlgorithm(alg kmspb.CryptoKeyVersion_CryptoKeyVersionAlgorithm) bool
 	return alg == kmspb.CryptoKeyVersion_ML_KEM_768 || alg == kmspb.CryptoKeyVersion_ML_KEM_1024
 }
 
+// isKEMAlgorithm reports whether alg is a key encapsulation algorithm the
+// emulator supports (ML-KEM or X-Wing).
+func isKEMAlgorithm(alg kmspb.CryptoKeyVersion_CryptoKeyVersionAlgorithm) bool {
+	return isMLKEMAlgorithm(alg) || alg == kmspb.CryptoKeyVersion_KEM_XWING
+}
+
+// isSLHDSAAlgorithm reports whether alg is an SLH-DSA algorithm the emulator
+// supports. Only the pure PQ_SIGN_SLH_DSA_SHA2_128S is: the pre-hash
+// PQ_SIGN_HASH_SLH_DSA_SHA2_128S_SHA256 signs a caller-computed SHA-256
+// digest, which the SLH-DSA library the emulator uses cannot sign.
+func isSLHDSAAlgorithm(alg kmspb.CryptoKeyVersion_CryptoKeyVersionAlgorithm) bool {
+	return alg == kmspb.CryptoKeyVersion_PQ_SIGN_SLH_DSA_SHA2_128S
+}
+
 // isPQCAlgorithm reports whether alg is a post-quantum algorithm the emulator
 // supports. Cloud KMS requires an explicit public_key_format for these.
 func isPQCAlgorithm(alg kmspb.CryptoKeyVersion_CryptoKeyVersionAlgorithm) bool {
-	return isMLDSAAlgorithm(alg) || isMLKEMAlgorithm(alg)
+	return isMLDSAAlgorithm(alg) || isSLHDSAAlgorithm(alg) || isKEMAlgorithm(alg)
+}
+
+// pqcPublicKeyFormat names the public_key_format a PQC algorithm's public key
+// is exported in: XWING_RAW_BYTES for X-Wing, NIST_PQC for the others.
+func pqcPublicKeyFormat(alg kmspb.CryptoKeyVersion_CryptoKeyVersionAlgorithm) kmspb.PublicKey_PublicKeyFormat {
+	if alg == kmspb.CryptoKeyVersion_KEM_XWING {
+		return kmspb.PublicKey_XWING_RAW_BYTES
+	}
+	return kmspb.PublicKey_NIST_PQC
 }
 
 // validatePurposeAlgorithm rejects a version algorithm the key's purpose
 // cannot use, for the purposes and algorithms added with PQC support:
-// KEY_ENCAPSULATION keys need an ML-KEM algorithm, ML-KEM algorithms need a
-// KEY_ENCAPSULATION key, and ML-DSA algorithms need an ASYMMETRIC_SIGN key.
-// KEM_XWING is a valid KEY_ENCAPSULATION algorithm in Cloud KMS, so it passes
-// here and is reported as unsupported by key generation instead. Other
-// combinations are left to the operation-time purpose checks.
+// KEY_ENCAPSULATION keys need a KEM algorithm (ML-KEM or X-Wing), KEM
+// algorithms need a KEY_ENCAPSULATION key, and ML-DSA and SLH-DSA algorithms
+// need an ASYMMETRIC_SIGN key. Other combinations are left to the
+// operation-time purpose checks.
 func validatePurposeAlgorithm(purpose kmspb.CryptoKey_CryptoKeyPurpose, alg kmspb.CryptoKeyVersion_CryptoKeyVersionAlgorithm) error {
 	switch {
-	case purpose == kmspb.CryptoKey_KEY_ENCAPSULATION && !isMLKEMAlgorithm(alg) && alg != kmspb.CryptoKeyVersion_KEM_XWING:
+	case purpose == kmspb.CryptoKey_KEY_ENCAPSULATION && !isKEMAlgorithm(alg):
 		return &ErrInvalidArgument{Message: fmt.Sprintf("algorithm %s is not supported for purpose KEY_ENCAPSULATION", alg)}
-	case isMLKEMAlgorithm(alg) && purpose != kmspb.CryptoKey_KEY_ENCAPSULATION:
+	case isKEMAlgorithm(alg) && purpose != kmspb.CryptoKey_KEY_ENCAPSULATION:
 		return &ErrInvalidArgument{Message: fmt.Sprintf("algorithm %s requires purpose KEY_ENCAPSULATION, not %s", alg, purpose)}
-	case isMLDSAAlgorithm(alg) && purpose != kmspb.CryptoKey_ASYMMETRIC_SIGN:
+	case (isMLDSAAlgorithm(alg) || isSLHDSAAlgorithm(alg)) && purpose != kmspb.CryptoKey_ASYMMETRIC_SIGN:
 		return &ErrInvalidArgument{Message: fmt.Sprintf("algorithm %s requires purpose ASYMMETRIC_SIGN, not %s", alg, purpose)}
 	default:
 		return nil
@@ -140,9 +166,64 @@ func generateMLKEMKeyMaterial(alg kmspb.CryptoKeyVersion_CryptoKeyVersionAlgorit
 	return &AsymmetricKeyMaterial{PrivateKeyDER: seed}, nil
 }
 
-// mlkemDecapsulationKey is the subset of the ML-KEM decapsulation key API the
-// emulator uses, satisfied by both parameter sets.
-type mlkemDecapsulationKey interface {
+// generateXWingKeyMaterial creates an X-Wing decapsulation key. PrivateKeyDER
+// holds the 32-byte X-Wing seed rather than DER, and PublicKeyPEM is left
+// empty: Cloud KMS exports X-Wing public keys only as XWING_RAW_BYTES, and the
+// public key is derived from the seed when it is exported.
+func generateXWingKeyMaterial() (*AsymmetricKeyMaterial, error) {
+	seed, _, err := xwing.GenerateKeyPairPacked(rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("generate X-Wing key: %w", err)
+	}
+	return &AsymmetricKeyMaterial{PrivateKeyDER: seed}, nil
+}
+
+// generateSLHDSAKeyMaterial creates an SLH-DSA-SHA2-128s keypair.
+// PrivateKeyDER holds the 64-byte FIPS 205 private key encoding (SK.seed,
+// SK.prf, PK.seed, PK.root) rather than DER, and PublicKeyPEM is left empty:
+// Cloud KMS exports SLH-DSA public keys only in the NIST PQC format.
+func generateSLHDSAKeyMaterial() (*AsymmetricKeyMaterial, error) {
+	_, priv, err := slhdsa.GenerateKey(rand.Reader, slhdsa.SHA2_128s)
+	if err != nil {
+		return nil, fmt.Errorf("generate SLH-DSA-SHA2-128s key: %w", err)
+	}
+	privBytes, err := priv.MarshalBinary()
+	if err != nil {
+		return nil, fmt.Errorf("marshal SLH-DSA-SHA2-128s private key: %w", err)
+	}
+	return &AsymmetricKeyMaterial{PrivateKeyDER: privBytes}, nil
+}
+
+// loadSLHDSAKey decodes the private key of an SLH-DSA version.
+func loadSLHDSAKey(privBytes []byte) (*slhdsa.PrivateKey, error) {
+	priv := slhdsa.PrivateKey{ID: slhdsa.SHA2_128s}
+	if err := priv.UnmarshalBinary(privBytes); err != nil {
+		return nil, fmt.Errorf("failed to parse SLH-DSA private key: %w", err)
+	}
+	return &priv, nil
+}
+
+// signSLHDSA signs rawData with a pure SLH-DSA version, randomized and with
+// an empty context string, as Cloud KMS documents for its pure randomized
+// variant. A digest is rejected with INVALID_ARGUMENT, as for ML-DSA.
+func signSLHDSA(version *StoredCryptoKeyVersion, digestType string, rawData []byte) ([]byte, error) {
+	alg := version.Algorithm
+	if digestType != "" {
+		return nil, &ErrInvalidArgument{Message: fmt.Sprintf("%s keys sign raw data; the digest field is not supported, supply data instead", alg)}
+	}
+	if len(rawData) == 0 {
+		return nil, &ErrInvalidArgument{Message: fmt.Sprintf("%s keys require the data field", alg)}
+	}
+	priv, err := loadSLHDSAKey(version.AsymmetricKey.PrivateKeyDER)
+	if err != nil {
+		return nil, err
+	}
+	return slhdsa.SignRandomized(priv, rand.Reader, slhdsa.NewMessage(rawData), nil)
+}
+
+// kemDecapsulationKey is the subset of a decapsulation key API the emulator
+// uses, satisfied by both ML-KEM parameter sets and X-Wing.
+type kemDecapsulationKey interface {
 	Decapsulate(ciphertext []byte) ([]byte, error)
 	EncapsulationKeyBytes() []byte
 }
@@ -155,10 +236,28 @@ type mlkem1024Key struct{ *mlkem.DecapsulationKey1024 }
 
 func (k mlkem1024Key) EncapsulationKeyBytes() []byte { return k.EncapsulationKey().Bytes() }
 
-// loadMLKEMKey rebuilds the decapsulation key for alg from its stored seed,
-// and returns the ciphertext size that parameter set expects.
-func loadMLKEMKey(alg kmspb.CryptoKeyVersion_CryptoKeyVersionAlgorithm, seed []byte) (mlkemDecapsulationKey, int, error) {
+type xwingKey struct{ seed []byte }
+
+// Decapsulate requires a ciphertext of xwing.CiphertextSize bytes, which
+// Storage.Decapsulate checks before calling it.
+func (k xwingKey) Decapsulate(ciphertext []byte) ([]byte, error) {
+	return xwing.Decapsulate(ciphertext, k.seed), nil
+}
+
+func (k xwingKey) EncapsulationKeyBytes() []byte {
+	_, pub := xwing.DeriveKeyPairPacked(k.seed)
+	return pub
+}
+
+// loadKEMKey rebuilds the decapsulation key for alg from its stored seed,
+// and returns the ciphertext size that algorithm expects.
+func loadKEMKey(alg kmspb.CryptoKeyVersion_CryptoKeyVersionAlgorithm, seed []byte) (kemDecapsulationKey, int, error) {
 	switch alg {
+	case kmspb.CryptoKeyVersion_KEM_XWING:
+		if len(seed) != xwing.SeedSize {
+			return nil, 0, fmt.Errorf("load X-Wing key: seed is %d bytes, want %d", len(seed), xwing.SeedSize)
+		}
+		return xwingKey{seed}, xwing.CiphertextSize, nil
 	case kmspb.CryptoKeyVersion_ML_KEM_768:
 		dk, err := mlkem.NewDecapsulationKey768(seed)
 		if err != nil {
@@ -226,8 +325,8 @@ func signMLDSA(version *StoredCryptoKeyVersion, digest []byte, digestType string
 	return key.Sign(nil, message, opts)
 }
 
-// Decapsulate recovers the shared secret from an ML-KEM ciphertext using the
-// decapsulation key of the specified version.
+// Decapsulate recovers the shared secret from an ML-KEM or X-Wing ciphertext
+// using the decapsulation key of the specified version.
 func (s *Storage) Decapsulate(versionName string, ciphertext []byte) ([]byte, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -249,29 +348,30 @@ func (s *Storage) Decapsulate(versionName string, ciphertext []byte) ([]byte, er
 		return nil, &ErrFailedPrecondition{Message: fmt.Sprintf("crypto key version has no asymmetric key material: %s", versionName)}
 	}
 
-	dk, ciphertextSize, err := loadMLKEMKey(version.Algorithm, version.AsymmetricKey.PrivateKeyDER)
+	dk, ciphertextSize, err := loadKEMKey(version.Algorithm, version.AsymmetricKey.PrivateKeyDER)
 	if err != nil {
 		return nil, err
 	}
 	if len(ciphertext) != ciphertextSize {
 		return nil, &ErrInvalidArgument{Message: fmt.Sprintf("ciphertext for %s must be %d bytes, got %d", version.Algorithm, ciphertextSize, len(ciphertext))}
 	}
-	// ML-KEM uses implicit rejection: a well-sized but tampered ciphertext
-	// decapsulates to an unrelated secret rather than failing.
+	// ML-KEM, and so X-Wing, use implicit rejection: a well-sized but
+	// tampered ciphertext decapsulates to an unrelated secret rather than
+	// failing.
 	return dk.Decapsulate(ciphertext)
 }
 
 // ExportPublicKey returns the public key of an asymmetric version in an
 // explicitly requested format, with the version's algorithm:
-//   - NIST_PQC: the FIPS 203/204 encoding, for ML-KEM and ML-DSA only.
+//   - NIST_PQC: the FIPS 203/204/205 encoding, for ML-KEM, ML-DSA and SLH-DSA.
+//   - XWING_RAW_BYTES: the X-Wing public key encoding, for X-Wing only.
 //   - PEM: the SPKI PEM, for classical algorithms and ML-DSA.
 //   - DER: the SPKI DER, for classical algorithms and ML-DSA.
 //
 // Cloud KMS documents PEM and DER as supported for ML-DSA but not other PQC
-// algorithms, and NIST_PQC as supported only for PQC algorithms; it does not
-// name the error for an unsupported combination, which the emulator reports
-// as INVALID_ARGUMENT. XWING_RAW_BYTES is rejected because the emulator does
-// not support X-Wing keys.
+// algorithms, NIST_PQC as supported only for PQC algorithms, and
+// XWING_RAW_BYTES for X-Wing; it does not name the error for an unsupported
+// combination, which the emulator reports as INVALID_ARGUMENT.
 func (s *Storage) ExportPublicKey(versionName string, format kmspb.PublicKey_PublicKeyFormat) ([]byte, kmspb.CryptoKeyVersion_CryptoKeyVersionAlgorithm, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -290,7 +390,7 @@ func (s *Storage) ExportPublicKey(versionName string, format kmspb.PublicKey_Pub
 	case kmspb.PublicKey_NIST_PQC:
 		switch {
 		case isMLKEMAlgorithm(alg):
-			dk, _, err := loadMLKEMKey(alg, version.AsymmetricKey.PrivateKeyDER)
+			dk, _, err := loadKEMKey(alg, version.AsymmetricKey.PrivateKeyDER)
 			if err != nil {
 				return nil, 0, err
 			}
@@ -301,12 +401,32 @@ func (s *Storage) ExportPublicKey(versionName string, format kmspb.PublicKey_Pub
 				return nil, 0, err
 			}
 			return key.PublicKey().Bytes(), alg, nil
+		case isSLHDSAAlgorithm(alg):
+			priv, err := loadSLHDSAKey(version.AsymmetricKey.PrivateKeyDER)
+			if err != nil {
+				return nil, 0, err
+			}
+			pub, err := priv.PublicKey().MarshalBinary()
+			if err != nil {
+				return nil, 0, fmt.Errorf("marshal SLH-DSA public key: %w", err)
+			}
+			return pub, alg, nil
 		default:
 			return nil, 0, unsupported()
 		}
 
+	case kmspb.PublicKey_XWING_RAW_BYTES:
+		if alg != kmspb.CryptoKeyVersion_KEM_XWING {
+			return nil, 0, unsupported()
+		}
+		dk, _, err := loadKEMKey(alg, version.AsymmetricKey.PrivateKeyDER)
+		if err != nil {
+			return nil, 0, err
+		}
+		return dk.EncapsulationKeyBytes(), alg, nil
+
 	case kmspb.PublicKey_PEM, kmspb.PublicKey_DER:
-		if isMLKEMAlgorithm(alg) {
+		if isKEMAlgorithm(alg) || isSLHDSAAlgorithm(alg) {
 			return nil, 0, unsupported()
 		}
 		if format == kmspb.PublicKey_PEM {

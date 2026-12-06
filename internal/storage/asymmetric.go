@@ -166,10 +166,13 @@ func (s *Storage) AsymmetricSign(versionName string, digest []byte, digestType s
 		return signEd25519(version.AsymmetricKey.PrivateKeyDER, digestType, rawData)
 	}
 
-	// ML-DSA signs raw data (pure variants) or an external mu, never a
-	// SHA-2 digest.
+	// ML-DSA signs raw data (pure variants) or an external mu, and pure
+	// SLH-DSA signs raw data; neither signs a SHA-2 digest.
 	if isMLDSAAlgorithm(version.Algorithm) {
 		return signMLDSA(version, digest, digestType, rawData)
+	}
+	if isSLHDSAAlgorithm(version.Algorithm) {
+		return signSLHDSA(version, digestType, rawData)
 	}
 	if digestType == externalMuDigestType {
 		return nil, &ErrInvalidArgument{Message: fmt.Sprintf("digest.external_mu is supported only for ML-DSA external-mu algorithms, not %s", version.Algorithm)}
@@ -300,7 +303,7 @@ func (s *Storage) GetPublicKey(versionName string) (string, int32, error) {
 	}
 
 	if isPQCAlgorithm(version.Algorithm) {
-		return "", 0, &ErrInvalidArgument{Message: fmt.Sprintf("public_key_format is required for PQC algorithm %s; use NIST_PQC", version.Algorithm)}
+		return "", 0, &ErrInvalidArgument{Message: fmt.Sprintf("public_key_format is required for PQC algorithm %s; use %s", version.Algorithm, pqcPublicKeyFormat(version.Algorithm))}
 	}
 
 	return version.AsymmetricKey.PublicKeyPEM, int32(version.Algorithm), nil
