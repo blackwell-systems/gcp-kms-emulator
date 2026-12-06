@@ -141,7 +141,7 @@ func oaepHashFromAlgorithm(alg kmspb.CryptoKeyVersion_CryptoKeyVersionAlgorithm)
 // If rawData is non-nil, the data is hashed internally using the algorithm's hash
 // function and used as the digest. Otherwise, digest and digestType are used directly.
 func (s *Storage) AsymmetricSign(versionName string, digest []byte, digestType string, rawData []byte) ([]byte, error) {
-	s.mu.RLock()
+	s.rlock()
 	defer s.mu.RUnlock()
 
 	cryptoKey, version := s.findKeyAndVersion(versionName)
@@ -251,7 +251,7 @@ func signEd25519(privDER []byte, digestType string, rawData []byte) ([]byte, err
 // key version. Only RSA OAEP decryption algorithms are supported. The hash function
 // is selected based on the version's algorithm.
 func (s *Storage) AsymmetricDecrypt(versionName string, ciphertext []byte) ([]byte, error) {
-	s.mu.RLock()
+	s.rlock()
 	defer s.mu.RUnlock()
 
 	cryptoKey, version := s.findKeyAndVersion(versionName)
@@ -285,7 +285,13 @@ func (s *Storage) AsymmetricDecrypt(versionName string, ciphertext []byte) ([]by
 		return nil, &ErrFailedPrecondition{Message: "key is not an RSA private key"}
 	}
 
-	return rsa.DecryptOAEP(oaepHashFromAlgorithm(version.Algorithm), rand.Reader, rsaKey, ciphertext, nil)
+	plaintext, err := rsa.DecryptOAEP(oaepHashFromAlgorithm(version.Algorithm), rand.Reader, rsaKey, ciphertext, nil)
+	if err != nil {
+		// A ciphertext that does not decrypt is the caller's error, reported
+		// as Decrypt and RawDecrypt report it.
+		return nil, &ErrInvalidArgument{Message: "Decryption failed: the ciphertext is invalid."}
+	}
+	return plaintext, nil
 }
 
 // GetPublicKey returns the PEM-encoded public key and algorithm for the specified
@@ -294,7 +300,7 @@ func (s *Storage) AsymmetricDecrypt(versionName string, ciphertext []byte) ([]by
 // an error for PQC algorithms when the format is unset; the emulator reports
 // it as INVALID_ARGUMENT.
 func (s *Storage) GetPublicKey(versionName string) (string, int32, error) {
-	s.mu.RLock()
+	s.rlock()
 	defer s.mu.RUnlock()
 
 	version, err := s.publicKeyVersion(versionName)

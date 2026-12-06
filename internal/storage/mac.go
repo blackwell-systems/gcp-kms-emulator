@@ -34,7 +34,7 @@ func hmacHashFuncFromAlgorithm(alg kmspb.CryptoKeyVersion_CryptoKeyVersionAlgori
 // key version's HMAC key material. The hash function is selected based
 // on the key version's algorithm.
 func (s *Storage) MacSign(versionName string, data []byte) ([]byte, error) {
-	s.mu.RLock()
+	s.rlock()
 	defer s.mu.RUnlock()
 
 	cryptoKey, version := s.findKeyAndVersion(versionName)
@@ -63,7 +63,7 @@ func (s *Storage) MacSign(versionName string, data []byte) ([]byte, error) {
 // key version's HMAC key material. Uses constant-time comparison.
 // The hash function is selected based on the key version's algorithm.
 func (s *Storage) MacVerify(versionName string, data []byte, mac []byte) (bool, error) {
-	s.mu.RLock()
+	s.rlock()
 	defer s.mu.RUnlock()
 
 	cryptoKey, version := s.findKeyAndVersion(versionName)

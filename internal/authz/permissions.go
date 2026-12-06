@@ -22,9 +22,9 @@ type PermissionCheck struct {
 	Target     ResourceTarget
 }
 
-// OperationPermissions maps KMS operations to their required permissions
-//
-// Based on GCP KMS permission model:
+// OperationPermissions maps KMS operations to their required permissions,
+// as each Cloud KMS method's reference page names them ("Authorization
+// requires the following IAM permission"). See
 // https://cloud.google.com/kms/docs/reference/permissions-and-roles
 var OperationPermissions = map[string]PermissionCheck{
 	// KeyRing operations
@@ -59,11 +59,11 @@ var OperationPermissions = map[string]PermissionCheck{
 		Target:     ResourceTargetSelf,
 	},
 	"Encrypt": {
-		Permission: "cloudkms.cryptoKeys.encrypt",
+		Permission: "cloudkms.cryptoKeyVersions.useToEncrypt",
 		Target:     ResourceTargetSelf,
 	},
 	"Decrypt": {
-		Permission: "cloudkms.cryptoKeys.decrypt",
+		Permission: "cloudkms.cryptoKeyVersions.useToDecrypt",
 		Target:     ResourceTargetSelf,
 	},
 
@@ -93,7 +93,7 @@ var OperationPermissions = map[string]PermissionCheck{
 		Target:     ResourceTargetSelf,
 	},
 	"RestoreCryptoKeyVersion": {
-		Permission: "cloudkms.cryptoKeyVersions.update",
+		Permission: "cloudkms.cryptoKeyVersions.restore",
 		Target:     ResourceTargetSelf,
 	},
 
@@ -111,11 +111,11 @@ var OperationPermissions = map[string]PermissionCheck{
 		Target:     ResourceTargetSelf, // Check against cryptokeyversion
 	},
 	"MacSign": {
-		Permission: "cloudkms.cryptoKeyVersions.useToMacSign",
+		Permission: "cloudkms.cryptoKeyVersions.useToSign",
 		Target:     ResourceTargetSelf, // Check against cryptokeyversion
 	},
 	"MacVerify": {
-		Permission: "cloudkms.cryptoKeyVersions.useToMacVerify",
+		Permission: "cloudkms.cryptoKeyVersions.useToVerify",
 		Target:     ResourceTargetSelf, // Check against cryptokeyversion
 	},
 
@@ -154,6 +154,12 @@ var OperationPermissions = map[string]PermissionCheck{
 	},
 
 	// KEM operations
+	// ImportCryptoKeyVersion also needs useToImport on the import job it
+	// names, checked by the handler under this second key.
+	"ImportCryptoKeyVersion.useImportJob": {
+		Permission: "cloudkms.importJobs.useToImport",
+		Target:     ResourceTargetSelf,
+	},
 	"Decapsulate": {
 		Permission: "cloudkms.cryptoKeyVersions.useToDecapsulate",
 		Target:     ResourceTargetSelf,

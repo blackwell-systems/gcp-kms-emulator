@@ -110,11 +110,17 @@ ENABLED <-> DISABLED
    +-----+-----+
          v
  DESTROY_SCHEDULED --(restore)--> DISABLED
+         |
+         v  (destroy time passes)
+     DESTROYED
 ```
 
 - New versions, created or imported, start `ENABLED`.
 - Only `ENABLED` versions can encrypt, decrypt, sign or decapsulate. `DISABLED` versions still serve their public key.
-- `DestroyCryptoKeyVersion` moves a version to `DESTROY_SCHEDULED` and sets its destroy time 30 days later. The emulator does not complete destruction, so versions never reach `DESTROYED`. `RestoreCryptoKeyVersion` returns a scheduled version to `DISABLED`.
+- `DestroyCryptoKeyVersion` moves a version to `DESTROY_SCHEDULED`, with a destroy time set by the key's `destroy_scheduled_duration`.
+- When the destroy time passes, the version becomes `DESTROYED`: its key material is discarded and `destroy_event_time` is set. This happens the next time the emulator is used, including after a restart with `GCP_KMS_DATA_DIR`.
+- `RestoreCryptoKeyVersion` returns a scheduled version to `DISABLED` and clears its destroy time. A `DESTROYED` version cannot be restored.
+- A key's `destroy_scheduled_duration` is set at creation: 30 days by default, between 24 hours and 120 days (from zero for `import_only` keys). It cannot be changed afterwards; updating it returns `INVALID_ARGUMENT`.
 - `Encrypt` uses the key's primary version; `Decrypt` tries each enabled version until one decrypts the ciphertext.
 
 ## Data integrity (CRC32C)
@@ -135,13 +141,14 @@ Errors a caller can cause return the status code Cloud KMS uses, so a client can
 | `INVALID_ARGUMENT` | An invalid ciphertext or AAD, a CRC32C mismatch, an invalid page token, an out-of-range length, a `public_key_format` the algorithm does not support, invalid import key material, or an algorithm the key's purpose cannot use |
 | `UNIMPLEMENTED` | Methods, import methods and imported algorithms the emulator does not implement |
 | `PERMISSION_DENIED` | IAM enforcement denied the request |
-| `INTERNAL` | Faults inside the emulator, and IAM checks that fail in strict mode (for example, an unreachable IAM emulator) |
+| `UNAVAILABLE` | The IAM emulator is unreachable in strict mode |
+| `INTERNAL` | Faults inside the emulator, including an IAM check that fails for another reason |
 
 Messages use the Cloud KMS wording clients match on, such as `<version> is not enabled, current state is: DISABLED.` and `<key> has incorrect key purpose <purpose>; this operation requires <purpose>.` REST errors use the Cloud KMS shape: `{"error": {"code": <HTTP status>, "message": ..., "status": "INVALID_ARGUMENT"}}`.
 
 ## IAM permissions
 
-With IAM enforcement on, each method checks one permission, named as in Cloud KMS, on the resource below:
+With IAM enforcement on, each method checks the permission its Cloud KMS reference page names, on the resource below:
 
 | Method | Permission | Checked on |
 |--------|-----------|------------|
@@ -150,22 +157,26 @@ With IAM enforcement on, each method checks one permission, named as in Cloud KM
 | `CreateCryptoKey`, `ListCryptoKeys` | `cloudkms.cryptoKeys.create`, `cloudkms.cryptoKeys.list` | Key ring |
 | `GetCryptoKey` | `cloudkms.cryptoKeys.get` | Key |
 | `UpdateCryptoKey`, `UpdateCryptoKeyPrimaryVersion` | `cloudkms.cryptoKeys.update` | Key |
-| `Encrypt` | `cloudkms.cryptoKeys.encrypt` | Key |
-| `Decrypt` | `cloudkms.cryptoKeys.decrypt` | Key |
-| `CreateCryptoKeyVersion`, `ImportCryptoKeyVersion` | `cloudkms.cryptoKeyVersions.create` | Key |
+| `Encrypt` | `cloudkms.cryptoKeyVersions.useToEncrypt` | Key |
+| `Decrypt` | `cloudkms.cryptoKeyVersions.useToDecrypt` | Key |
+| `CreateCryptoKeyVersion` | `cloudkms.cryptoKeyVersions.create` | Key |
 | `ListCryptoKeyVersions` | `cloudkms.cryptoKeyVersions.list` | Key |
 | `GetCryptoKeyVersion` | `cloudkms.cryptoKeyVersions.get` | Version |
-| `UpdateCryptoKeyVersion`, `RestoreCryptoKeyVersion` | `cloudkms.cryptoKeyVersions.update` | Version |
+| `UpdateCryptoKeyVersion` | `cloudkms.cryptoKeyVersions.update` | Version |
 | `DestroyCryptoKeyVersion` | `cloudkms.cryptoKeyVersions.destroy` | Version |
+| `RestoreCryptoKeyVersion` | `cloudkms.cryptoKeyVersions.restore` | Version |
 | `GetPublicKey` | `cloudkms.cryptoKeyVersions.viewPublicKey` | Version |
-| `AsymmetricSign` | `cloudkms.cryptoKeyVersions.useToSign` | Version |
+| `AsymmetricSign`, `MacSign` | `cloudkms.cryptoKeyVersions.useToSign` | Version |
+| `MacVerify` | `cloudkms.cryptoKeyVersions.useToVerify` | Version |
 | `AsymmetricDecrypt`, `RawDecrypt` | `cloudkms.cryptoKeyVersions.useToDecrypt` | Version |
 | `RawEncrypt` | `cloudkms.cryptoKeyVersions.useToEncrypt` | Version |
-| `MacSign` | `cloudkms.cryptoKeyVersions.useToMacSign` | Version |
-| `MacVerify` | `cloudkms.cryptoKeyVersions.useToMacVerify` | Version |
 | `Decapsulate` | `cloudkms.cryptoKeyVersions.useToDecapsulate` | Version |
-| `CreateImportJob`, `ListImportJobs`, `GetImportJob` | `cloudkms.importJobs.create`, `cloudkms.importJobs.list`, `cloudkms.importJobs.get` | Key ring |
+| `CreateImportJob`, `ListImportJobs` | `cloudkms.importJobs.create`, `cloudkms.importJobs.list` | Key ring |
+| `GetImportJob` | `cloudkms.importJobs.get` | Import job |
+| `ImportCryptoKeyVersion` | `cloudkms.cryptoKeyVersions.create`, and `cloudkms.importJobs.useToImport` | Key, and the import job |
 | `GenerateRandomBytes` | `cloudkms.locations.generateRandomBytes` | Location |
+
+The IAM emulator resolves a permission on a resource from the policies on it and its ancestors, so a binding on the project covers every key under it. Its built-in Cloud KMS roles (gcp-iam-emulator v0.11.0 or later) match Google's definitions for these permissions. `GenerateRandomBytes` names no permission on its reference page; the emulator checks the one Google's roles grant for it.
 
 ## Configuration
 
@@ -178,6 +189,7 @@ With IAM enforcement on, each method checks one permission, named as in Cloud KM
 | `GCP_KMS_DATA_DIR` | | unset | Directory to persist state in; unset keeps state in memory |
 | `IAM_MODE` | | `off` | `off`, `permissive` or `strict` |
 | `IAM_EMULATOR_HOST` | | `localhost:8080` | IAM emulator gRPC address |
+| `IAM_TRACE` | | `false` | Log each IAM decision when `true` |
 
 ## Not yet implemented
 

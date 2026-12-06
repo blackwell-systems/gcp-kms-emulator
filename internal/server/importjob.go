@@ -48,7 +48,7 @@ func (s *Server) GetImportJob(ctx context.Context, req *kmspb.GetImportJobReques
 	if err := requireField(req.Name, "name"); err != nil {
 		return nil, err
 	}
-	if err := s.checkPermission(ctx, "GetImportJob", authz.NormalizeKeyRingResource(req.Name)); err != nil {
+	if err := s.checkPermission(ctx, "GetImportJob", req.Name); err != nil {
 		return nil, err
 	}
 
@@ -94,6 +94,10 @@ func (s *Server) ImportCryptoKeyVersion(ctx context.Context, req *kmspb.ImportCr
 		return nil, err
 	}
 	if err := s.checkPermission(ctx, "ImportCryptoKeyVersion", authz.NormalizeCryptoKeyResource(req.Parent)); err != nil {
+		return nil, err
+	}
+	// Cloud KMS also requires useToImport on the import job.
+	if err := s.checkPermission(ctx, "ImportCryptoKeyVersion.useImportJob", req.ImportJob); err != nil {
 		return nil, err
 	}
 

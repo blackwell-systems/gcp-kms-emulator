@@ -3,6 +3,7 @@ module github.com/blackwell-systems/gcp-kms-emulator
 go 1.27.0
 
 require (
+	cloud.google.com/go/iam v1.14.0
 	cloud.google.com/go/kms v1.37.0
 	github.com/blackwell-systems/gcp-emulator-auth v0.4.1
 	github.com/cloudflare/circl v1.6.5
@@ -14,7 +15,6 @@ require (
 )
 
 require (
-	cloud.google.com/go/iam v1.14.0 // indirect
 	cloud.google.com/go/longrunning v1.5.0 // indirect
 	golang.org/x/crypto v0.58.0 // indirect
 	golang.org/x/net v0.61.0 // indirect

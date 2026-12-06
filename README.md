@@ -175,7 +175,9 @@ Signing input rules, formats and the status codes the emulator assumes where Goo
 
 ## IAM enforcement
 
-IAM enforcement is off by default. Turn it on, and every request is checked against the [IAM Emulator](https://github.com/blackwell-systems/gcp-iam-emulator)'s policy before it runs. The caller needs the same permission Cloud KMS requires, such as `cloudkms.cryptoKeys.encrypt` to encrypt. A test that lacks a role then fails the way production would.
+IAM enforcement is off by default. Turn it on, and every request is checked against the [IAM Emulator](https://github.com/blackwell-systems/gcp-iam-emulator)'s policy before it runs. The caller needs the permission Cloud KMS requires for that method, such as `cloudkms.cryptoKeyVersions.useToEncrypt` to encrypt. A test that lacks a role then fails the way production would.
+
+Use gcp-iam-emulator v0.11.0 or later: its built-in Cloud KMS roles grant the permission names this emulator checks.
 
 ### Run it with the IAM emulator
 
@@ -201,24 +203,18 @@ services:
 
 ```yaml
 # policy.yaml
-roles:
-  roles/custom.kmsSigner:
-    permissions:
-      - cloudkms.cryptoKeyVersions.useToSign
-      - cloudkms.cryptoKeyVersions.viewPublicKey
-
 projects:
   my-project:
     bindings:
-      - role: roles/cloudkms.admin
+      - role: roles/cloudkms.admin          # manage keys
         members:
           - serviceAccount:ci@my-project.iam.gserviceaccount.com
-      - role: roles/custom.kmsSigner
+      - role: roles/cloudkms.cryptoOperator # use keys
         members:
           - serviceAccount:ci@my-project.iam.gserviceaccount.com
 ```
 
-The IAM emulator's built-in KMS roles cover key management and `Encrypt`/`Decrypt`. Grant the permissions for signing, asymmetric decryption, MAC, raw encryption, key import and `Decapsulate` with a custom role, as above. The [reference](docs/REFERENCE.md#iam-permissions) lists the permission each method checks.
+As in Cloud KMS, `roles/cloudkms.admin` manages keys but cannot use them, so pair it with `roles/cloudkms.cryptoOperator` or a narrower role such as `roles/cloudkms.cryptoKeyEncrypterDecrypter` or `roles/cloudkms.signerVerifier`. The [reference](docs/REFERENCE.md#iam-permissions) lists the permission each method checks.
 
 Without Docker, both emulators default to port 8080 (IAM for gRPC, this emulator for REST), so move one of them:
 
@@ -248,11 +244,13 @@ A request without a principal is checked without one, and the policy normally de
 |-----------|-----------------|--------------|----------|
 | Permission granted | Allowed | Allowed | Allowed |
 | Permission missing | Allowed | `PERMISSION_DENIED` | `PERMISSION_DENIED` |
-| IAM emulator unreachable | Allowed | Allowed (fails open) | Fails with `INTERNAL` (fails closed) |
+| IAM emulator unreachable | Allowed | Allowed (fails open) | `UNAVAILABLE` (fails closed) |
 
 Use `strict` in CI, so an unreachable IAM emulator fails the build instead of letting every request through.
 
-Enforcement is scoped to catching authorization bugs: missing permissions, wrong role bindings, and unauthorized destructive operations. It does not model every detail of GCP IAM. Permissions the built-in roles lack can be granted with custom roles in `policy.yaml`.
+Set `IAM_TRACE=true` to log each decision: the method, permission, resource, principal and outcome.
+
+Enforcement is scoped to catching authorization bugs: missing permissions, wrong role bindings, and unauthorized destructive operations. It does not model every detail of GCP IAM; define custom roles in `policy.yaml` for anything the built-in roles don't cover.
 
 ## Docker
 

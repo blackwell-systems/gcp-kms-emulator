@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+
+1. **IAM enforcement checks the permission names Cloud KMS documents.** Seven methods checked names that Cloud KMS doesn't use:
+   - `Encrypt` and `RawEncrypt`: `cloudkms.cryptoKeyVersions.useToEncrypt` (was `cloudkms.cryptoKeys.encrypt` for `Encrypt`)
+   - `Decrypt`: `cloudkms.cryptoKeyVersions.useToDecrypt` (was `cloudkms.cryptoKeys.decrypt`)
+   - `MacSign`: `cloudkms.cryptoKeyVersions.useToSign` (was `useToMacSign`)
+   - `MacVerify`: `cloudkms.cryptoKeyVersions.useToVerify` (was `useToMacVerify`)
+   - `RestoreCryptoKeyVersion`: `cloudkms.cryptoKeyVersions.restore` (was `cryptoKeyVersions.update`)
+   - `ImportCryptoKeyVersion`: also checks `cloudkms.importJobs.useToImport` on the import job
+   - `GetImportJob`: checked on the import job instead of its key ring
+
+   **Upgrade:** use gcp-iam-emulator v0.11.0 or later, whose built-in Cloud KMS roles grant these names, and rename the permissions in any custom roles. Only `IAM_MODE=permissive` or `strict` is affected.
+2. **In strict mode, an unreachable IAM emulator returns `UNAVAILABLE`** instead of `INTERNAL`.
+3. **`destroy_scheduled_duration` is honored and immutable.** `CreateCryptoKey` accepts it (24 hours to 120 days; 30 days by default) and returns `INVALID_ARGUMENT` outside that range; `UpdateCryptoKey` of it returns `INVALID_ARGUMENT`. It used to be ignored at creation and changeable later.
+
+### Fixed
+
+- Versions scheduled for destruction become `DESTROYED` when their destroy time passes: key material is discarded, `destroy_event_time` is set, and they can no longer be restored. They used to stay `DESTROY_SCHEDULED` forever. Destruction is scheduled by the key's `destroy_scheduled_duration` instead of a fixed 30 days.
+- `GetCryptoKeyVersion`, `ListCryptoKeyVersions` and the other version responses include `destroy_time` and `destroy_event_time`; only `DestroyCryptoKeyVersion` returned `destroy_time`
+- Restoring a version clears its destroy time
+- `AsymmetricDecrypt` with an invalid ciphertext returns `INVALID_ARGUMENT` ("Decryption failed: the ciphertext is invalid."), not `INTERNAL`
+- `IAM_TRACE=true` logs each IAM decision; it was read but had no effect
+
 ### Documentation
 
 - The README is reorganized around a quick start that uses the published `ghcr.io` images, with the detailed reference moved to `docs/REFERENCE.md` (formerly `docs/FEATURES.md`)

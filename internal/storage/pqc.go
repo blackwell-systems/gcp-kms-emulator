@@ -328,7 +328,7 @@ func signMLDSA(version *StoredCryptoKeyVersion, digest []byte, digestType string
 // Decapsulate recovers the shared secret from an ML-KEM or X-Wing ciphertext
 // using the decapsulation key of the specified version.
 func (s *Storage) Decapsulate(versionName string, ciphertext []byte) ([]byte, error) {
-	s.mu.RLock()
+	s.rlock()
 	defer s.mu.RUnlock()
 
 	cryptoKey, version := s.findKeyAndVersion(versionName)
@@ -373,7 +373,7 @@ func (s *Storage) Decapsulate(versionName string, ciphertext []byte) ([]byte, er
 // XWING_RAW_BYTES for X-Wing; it does not name the error for an unsupported
 // combination, which the emulator reports as INVALID_ARGUMENT.
 func (s *Storage) ExportPublicKey(versionName string, format kmspb.PublicKey_PublicKeyFormat) ([]byte, kmspb.CryptoKeyVersion_CryptoKeyVersionAlgorithm, error) {
-	s.mu.RLock()
+	s.rlock()
 	defer s.mu.RUnlock()
 
 	version, err := s.publicKeyVersion(versionName)
@@ -456,6 +456,10 @@ func (s *Storage) publicKeyVersion(versionName string) (*StoredCryptoKeyVersion,
 	case kmspb.CryptoKey_ASYMMETRIC_SIGN, kmspb.CryptoKey_ASYMMETRIC_DECRYPT, kmspb.CryptoKey_KEY_ENCAPSULATION:
 	default:
 		return nil, incorrectPurpose(cryptoKey, "ASYMMETRIC_SIGN, ASYMMETRIC_DECRYPT or KEY_ENCAPSULATION")
+	}
+
+	if version.State == kmspb.CryptoKeyVersion_DESTROYED {
+		return nil, versionNotEnabled(versionName, version.State)
 	}
 
 	if version.AsymmetricKey == nil {

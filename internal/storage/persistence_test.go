@@ -153,7 +153,13 @@ func TestPersistence_MetadataSurvivesRestart(t *testing.T) {
 	if _, err := original.CreateKeyRing(persistenceTestKeyRing); err != nil {
 		t.Fatalf("CreateKeyRing failed: %v", err)
 	}
-	keyName := mustCreateKey(t, original, "rotated", kmspb.CryptoKey_ENCRYPT_DECRYPT, kmspb.CryptoKeyVersion_GOOGLE_SYMMETRIC_ENCRYPTION)
+	created, err := original.CreateCryptoKey(persistenceTestKeyRing, "rotated", kmspb.CryptoKey_ENCRYPT_DECRYPT,
+		&kmspb.CryptoKeyVersionTemplate{Algorithm: kmspb.CryptoKeyVersion_GOOGLE_SYMMETRIC_ENCRYPTION}, nil,
+		CryptoKeyOptions{DestroyScheduledDuration: durationpb.New(24 * time.Hour)})
+	if err != nil {
+		t.Fatalf("CreateCryptoKey failed: %v", err)
+	}
+	keyName := created.Name
 
 	if _, err := original.CreateCryptoKeyVersion(keyName, nil); err != nil {
 		t.Fatalf("CreateCryptoKeyVersion failed: %v", err)
@@ -171,10 +177,9 @@ func TestPersistence_MetadataSurvivesRestart(t *testing.T) {
 		t.Fatalf("DestroyCryptoKeyVersion failed: %v", err)
 	}
 	if _, err := original.UpdateCryptoKey(keyName, &kmspb.CryptoKey{
-		Labels:                   map[string]string{"env": "dev"},
-		RotationSchedule:         &kmspb.CryptoKey_RotationPeriod{RotationPeriod: durationpb.New(90 * 24 * time.Hour)},
-		DestroyScheduledDuration: durationpb.New(24 * time.Hour),
-	}, &fieldmaskpb.FieldMask{Paths: []string{"labels", "rotation_period", "destroy_scheduled_duration"}}); err != nil {
+		Labels:           map[string]string{"env": "dev"},
+		RotationSchedule: &kmspb.CryptoKey_RotationPeriod{RotationPeriod: durationpb.New(90 * 24 * time.Hour)},
+	}, &fieldmaskpb.FieldMask{Paths: []string{"labels", "rotation_period"}}); err != nil {
 		t.Fatalf("UpdateCryptoKey failed: %v", err)
 	}
 

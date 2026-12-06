@@ -71,6 +71,8 @@ type snapshotCryptoKeyVersion struct {
 	PublicKeyPEM  string                                           `json:"publicKeyPem,omitempty"`
 	HMACKey       []byte                                           `json:"hmacKey,omitempty"`
 	DestroyTime   time.Time                                        `json:"destroyTime,omitzero"`
+	// DestroyEventTime is when a DESTROYED version was destroyed.
+	DestroyEventTime time.Time `json:"destroyEventTime,omitzero"`
 }
 
 type snapshotImportJob struct {
@@ -112,6 +114,8 @@ func (s *Storage) EnablePersistence(dataDir string) error {
 	}
 
 	s.persistPath = path
+	s.recomputeExpiryLocked()
+	s.expireLocked()
 	return s.persistLocked()
 }
 
@@ -228,6 +232,8 @@ func encodeCryptoKey(cryptoKey *StoredCryptoKey) (snapshotCryptoKey, error) {
 			SymmetricKey: version.SymmetricKey,
 			HMACKey:      version.HMACKey,
 			DestroyTime:  version.DestroyTime,
+
+			DestroyEventTime: version.DestroyEventTime,
 		}
 		if version.AsymmetricKey != nil {
 			snapVersion.PrivateKeyDER = version.AsymmetricKey.PrivateKeyDER
@@ -330,6 +336,8 @@ func decodeCryptoKey(snapKey snapshotCryptoKey) (*StoredCryptoKey, error) {
 			SymmetricKey: snapVersion.SymmetricKey,
 			HMACKey:      snapVersion.HMACKey,
 			DestroyTime:  snapVersion.DestroyTime,
+
+			DestroyEventTime: snapVersion.DestroyEventTime,
 		}
 		if len(snapVersion.PrivateKeyDER) > 0 {
 			version.AsymmetricKey = &AsymmetricKeyMaterial{

@@ -36,6 +36,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 
 	kmspb "cloud.google.com/go/kms/apiv1/kmspb"
@@ -84,6 +85,7 @@ type Server struct {
 	storage   *storage.Storage
 	iamClient *emulatorauth.Client
 	iamMode   emulatorauth.AuthMode
+	iamTrace  bool
 }
 
 // DataDirEnv names the environment variable holding the directory the emulator
@@ -106,6 +108,7 @@ func NewServer() (*Server, error) {
 	// Load IAM configuration from environment
 	config := emulatorauth.LoadFromEnv()
 	s.iamMode = config.Mode
+	s.iamTrace = config.Trace
 
 	// Connect to IAM emulator if enabled
 	if config.Mode.IsEnabled() {
@@ -139,14 +142,37 @@ func (s *Server) checkPermission(ctx context.Context, operation string, resource
 	// Check permission
 	allowed, err := s.iamClient.CheckPermission(ctx, principal, resource, permCheck.Permission)
 	if err != nil {
+		s.traceIAM("ERROR", operation, permCheck.Permission, resource, principal, err)
+		// Only strict mode reports connectivity errors; permissive mode
+		// allows the request instead.
+		if emulatorauth.IsConnectivityError(err) {
+			return status.Errorf(codes.Unavailable, "IAM emulator unavailable: %v", err)
+		}
 		return status.Errorf(codes.Internal, "IAM check failed: %v", err)
 	}
 
 	if !allowed {
+		s.traceIAM("DENY", operation, permCheck.Permission, resource, principal, nil)
 		return status.Error(codes.PermissionDenied, "Permission denied")
 	}
 
+	s.traceIAM("ALLOW", operation, permCheck.Permission, resource, principal, nil)
 	return nil
+}
+
+// traceIAM logs an IAM decision when IAM_TRACE=true.
+func (s *Server) traceIAM(decision, operation, permission, resource, principal string, err error) {
+	if !s.iamTrace {
+		return
+	}
+	if principal == "" {
+		principal = "(none)"
+	}
+	if err != nil {
+		log.Printf("IAM decision=%s operation=%s permission=%s resource=%s principal=%s error=%q", decision, operation, permission, resource, principal, err)
+		return
+	}
+	log.Printf("IAM decision=%s operation=%s permission=%s resource=%s principal=%s", decision, operation, permission, resource, principal)
 }
 
 // CreateKeyRing creates a new keyring
@@ -227,6 +253,10 @@ func (s *Server) CreateCryptoKey(ctx context.Context, req *kmspb.CreateCryptoKey
 	cryptoKey, err := s.storage.CreateCryptoKey(
 		req.Parent, req.CryptoKeyId, purpose,
 		req.CryptoKey.VersionTemplate, req.CryptoKey.Labels,
+		storage.CryptoKeyOptions{
+			DestroyScheduledDuration: req.CryptoKey.DestroyScheduledDuration,
+			ImportOnly:               req.CryptoKey.ImportOnly,
+		},
 	)
 	if err != nil {
 		return nil, storageErr(err)

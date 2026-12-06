@@ -88,6 +88,13 @@ type Storage struct {
 
 	// persistPath is the state file every mutation is saved to; empty means in-memory only.
 	persistPath string
+
+	// nextExpiry is the earliest destroy time of a DESTROY_SCHEDULED
+	// version, or zero when none is scheduled (see expireLocked).
+	nextExpiry time.Time
+
+	// now returns the current time; nil means time.Now. Tests set it.
+	now func() time.Time
 }
 
 // StoredKeyRing represents a keyring and its crypto keys
@@ -124,6 +131,8 @@ type StoredCryptoKeyVersion struct {
 	AsymmetricKey *AsymmetricKeyMaterial // RSA/EC key material for asymmetric operations
 	HMACKey       []byte                 // HMAC key for MAC operations
 	DestroyTime   time.Time              // Time when version will be destroyed (DESTROY_SCHEDULED state)
+	// DestroyEventTime is when the version was destroyed (DESTROYED state).
+	DestroyEventTime time.Time
 }
 
 // NewStorage creates a new storage instance
@@ -135,7 +144,7 @@ func NewStorage() *Storage {
 
 // CreateKeyRing creates a new keyring
 func (s *Storage) CreateKeyRing(name string) (*kmspb.KeyRing, error) {
-	s.mu.Lock()
+	s.lock()
 	defer s.mu.Unlock()
 
 	if _, exists := s.keyrings[name]; exists {
@@ -164,7 +173,7 @@ func (s *Storage) CreateKeyRing(name string) (*kmspb.KeyRing, error) {
 
 // GetKeyRing retrieves a keyring
 func (s *Storage) GetKeyRing(name string) (*kmspb.KeyRing, error) {
-	s.mu.RLock()
+	s.rlock()
 	defer s.mu.RUnlock()
 
 	keyring, exists := s.keyrings[name]
@@ -180,7 +189,7 @@ func (s *Storage) GetKeyRing(name string) (*kmspb.KeyRing, error) {
 
 // ListKeyRings lists all keyrings under a given parent location with pagination.
 func (s *Storage) ListKeyRings(parent string, pageSize int32, pageToken string) ([]*kmspb.KeyRing, string, error) {
-	s.mu.RLock()
+	s.rlock()
 	defer s.mu.RUnlock()
 
 	prefix := parent + "/keyRings/"
@@ -199,8 +208,17 @@ func (s *Storage) ListKeyRings(parent string, pageSize int32, pageToken string) 
 }
 
 // CreateCryptoKey creates a new crypto key
-func (s *Storage) CreateCryptoKey(keyringName, keyID string, purpose kmspb.CryptoKey_CryptoKeyPurpose, versionTemplate *kmspb.CryptoKeyVersionTemplate, labels map[string]string) (*kmspb.CryptoKey, error) {
-	s.mu.Lock()
+func (s *Storage) CreateCryptoKey(keyringName, keyID string, purpose kmspb.CryptoKey_CryptoKeyPurpose, versionTemplate *kmspb.CryptoKeyVersionTemplate, labels map[string]string, opts ...CryptoKeyOptions) (*kmspb.CryptoKey, error) {
+	var opt CryptoKeyOptions
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
+	destroyDuration, err := destroyScheduledDuration(opt)
+	if err != nil {
+		return nil, err
+	}
+
+	s.lock()
 	defer s.mu.Unlock()
 
 	// Reject unspecified purpose
@@ -246,7 +264,6 @@ func (s *Storage) CreateCryptoKey(keyringName, keyID string, purpose kmspb.Crypt
 		HMACKey:       hmacKey,
 	}
 
-	defaultDestroyDuration := durationpb.New(30 * 24 * time.Hour)
 	cryptoKey := &StoredCryptoKey{
 		Name:                            keyName,
 		CreateTime:                      now,
@@ -256,8 +273,8 @@ func (s *Storage) CreateCryptoKey(keyringName, keyID string, purpose kmspb.Crypt
 		NextVersionID:                   2,
 		VersionTemplate:                 versionTemplate,
 		Labels:                          labels,
-		DestroyScheduledDuration:        defaultDestroyDuration,
-		DestroyScheduledDurationDefault: defaultDestroyDuration,
+		DestroyScheduledDuration:        destroyDuration,
+		DestroyScheduledDurationDefault: durationpb.New(defaultDestroyScheduledDuration),
 	}
 
 	keyring.CryptoKeys[keyName] = cryptoKey
@@ -267,26 +284,19 @@ func (s *Storage) CreateCryptoKey(keyringName, keyID string, purpose kmspb.Crypt
 	}
 
 	return &kmspb.CryptoKey{
-		Name:       keyName,
-		CreateTime: timestamppb.New(now),
-		Purpose:    purpose,
-		Primary: &kmspb.CryptoKeyVersion{
-			Name:            versionName,
-			State:           kmspb.CryptoKeyVersion_ENABLED,
-			CreateTime:      timestamppb.New(now),
-			Algorithm:       algorithm,
-			ProtectionLevel: kmspb.ProtectionLevel_SOFTWARE,
-			GenerateTime:    timestamppb.New(now),
-		},
+		Name:                     keyName,
+		CreateTime:               timestamppb.New(now),
+		Purpose:                  purpose,
+		Primary:                  versionToProto(version),
 		VersionTemplate:          versionTemplate,
 		Labels:                   labels,
-		DestroyScheduledDuration: defaultDestroyDuration,
+		DestroyScheduledDuration: destroyDuration,
 	}, nil
 }
 
 // GetCryptoKey retrieves a crypto key
 func (s *Storage) GetCryptoKey(name string) (*kmspb.CryptoKey, error) {
-	s.mu.RLock()
+	s.rlock()
 	defer s.mu.RUnlock()
 
 	for _, keyring := range s.keyrings {
@@ -301,7 +311,7 @@ func (s *Storage) GetCryptoKey(name string) (*kmspb.CryptoKey, error) {
 
 // Encrypt encrypts plaintext using a crypto key
 func (s *Storage) Encrypt(keyName string, plaintext []byte, aad []byte) (ciphertext []byte, versionName string, err error) {
-	s.mu.RLock()
+	s.rlock()
 	defer s.mu.RUnlock()
 
 	var cryptoKey *StoredCryptoKey
@@ -351,7 +361,7 @@ func (s *Storage) Encrypt(keyName string, plaintext []byte, aad []byte) (ciphert
 
 // Decrypt decrypts ciphertext using a crypto key
 func (s *Storage) Decrypt(keyName string, ciphertext []byte, aad []byte) (plaintext []byte, usedVersionName string, err error) {
-	s.mu.RLock()
+	s.rlock()
 	defer s.mu.RUnlock()
 
 	var cryptoKey *StoredCryptoKey
@@ -406,7 +416,7 @@ func (s *Storage) decryptWithVersion(version *StoredCryptoKeyVersion, ciphertext
 
 // ListCryptoKeys lists all crypto keys in a keyring with pagination.
 func (s *Storage) ListCryptoKeys(keyringName string, pageSize int32, pageToken string) ([]*kmspb.CryptoKey, string, error) {
-	s.mu.RLock()
+	s.rlock()
 	defer s.mu.RUnlock()
 
 	keyring, exists := s.keyrings[keyringName]
@@ -426,7 +436,7 @@ func (s *Storage) ListCryptoKeys(keyringName string, pageSize int32, pageToken s
 
 // CreateCryptoKeyVersion creates a new version for an existing crypto key
 func (s *Storage) CreateCryptoKeyVersion(keyName string, req *kmspb.CryptoKeyVersion) (*kmspb.CryptoKeyVersion, error) {
-	s.mu.Lock()
+	s.lock()
 	defer s.mu.Unlock()
 
 	var cryptoKey *StoredCryptoKey
@@ -479,19 +489,12 @@ func (s *Storage) CreateCryptoKeyVersion(keyName string, req *kmspb.CryptoKeyVer
 		return nil, err
 	}
 
-	return &kmspb.CryptoKeyVersion{
-		Name:            versionName,
-		State:           kmspb.CryptoKeyVersion_ENABLED,
-		CreateTime:      timestamppb.New(now),
-		Algorithm:       algorithm,
-		ProtectionLevel: kmspb.ProtectionLevel_SOFTWARE,
-		GenerateTime:    timestamppb.New(now),
-	}, nil
+	return versionToProto(version), nil
 }
 
 // UpdateCryptoKeyPrimaryVersion sets a new primary version for a crypto key
 func (s *Storage) UpdateCryptoKeyPrimaryVersion(keyName, versionName string) (*kmspb.CryptoKey, error) {
-	s.mu.Lock()
+	s.lock()
 	defer s.mu.Unlock()
 
 	var cryptoKey *StoredCryptoKey
@@ -527,20 +530,13 @@ func (s *Storage) UpdateCryptoKeyPrimaryVersion(keyName, versionName string) (*k
 
 // GetCryptoKeyVersion retrieves a specific crypto key version
 func (s *Storage) GetCryptoKeyVersion(versionName string) (*kmspb.CryptoKeyVersion, error) {
-	s.mu.RLock()
+	s.rlock()
 	defer s.mu.RUnlock()
 
 	for _, keyring := range s.keyrings {
 		for _, cryptoKey := range keyring.CryptoKeys {
 			if version, exists := cryptoKey.Versions[versionName]; exists {
-				return &kmspb.CryptoKeyVersion{
-					Name:            version.Name,
-					State:           version.State,
-					CreateTime:      timestamppb.New(version.CreateTime),
-					Algorithm:       version.Algorithm,
-					ProtectionLevel: kmspb.ProtectionLevel_SOFTWARE,
-					GenerateTime:    timestamppb.New(version.CreateTime),
-				}, nil
+				return versionToProto(version), nil
 			}
 		}
 	}
@@ -550,7 +546,7 @@ func (s *Storage) GetCryptoKeyVersion(versionName string) (*kmspb.CryptoKeyVersi
 
 // ListCryptoKeyVersions lists all versions of a crypto key with pagination.
 func (s *Storage) ListCryptoKeyVersions(keyName string, pageSize int32, pageToken string) ([]*kmspb.CryptoKeyVersion, string, error) {
-	s.mu.RLock()
+	s.rlock()
 	defer s.mu.RUnlock()
 
 	var cryptoKey *StoredCryptoKey
@@ -567,14 +563,7 @@ func (s *Storage) ListCryptoKeyVersions(keyName string, pageSize int32, pageToke
 
 	var all []*kmspb.CryptoKeyVersion
 	for _, version := range cryptoKey.Versions {
-		all = append(all, &kmspb.CryptoKeyVersion{
-			Name:            version.Name,
-			State:           version.State,
-			CreateTime:      timestamppb.New(version.CreateTime),
-			Algorithm:       version.Algorithm,
-			ProtectionLevel: kmspb.ProtectionLevel_SOFTWARE,
-			GenerateTime:    timestamppb.New(version.CreateTime),
-		})
+		all = append(all, versionToProto(version))
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].Name < all[j].Name })
 	page, next, err := paginatePage(all, pageToken, pageSize)
@@ -583,7 +572,7 @@ func (s *Storage) ListCryptoKeyVersions(keyName string, pageSize int32, pageToke
 
 // UpdateCryptoKeyVersion updates the state of a crypto key version
 func (s *Storage) UpdateCryptoKeyVersion(versionName string, state kmspb.CryptoKeyVersion_CryptoKeyVersionState, mask *fieldmaskpb.FieldMask) (*kmspb.CryptoKeyVersion, error) {
-	s.mu.Lock()
+	s.lock()
 	defer s.mu.Unlock()
 
 	// Validate mask contains "state"
@@ -615,14 +604,7 @@ func (s *Storage) UpdateCryptoKeyVersion(versionName string, state kmspb.CryptoK
 				if err := s.persistLocked(); err != nil {
 					return nil, err
 				}
-				return &kmspb.CryptoKeyVersion{
-					Name:            version.Name,
-					State:           version.State,
-					CreateTime:      timestamppb.New(version.CreateTime),
-					Algorithm:       version.Algorithm,
-					ProtectionLevel: kmspb.ProtectionLevel_SOFTWARE,
-					GenerateTime:    timestamppb.New(version.CreateTime),
-				}, nil
+				return versionToProto(version), nil
 			}
 		}
 	}
@@ -632,7 +614,7 @@ func (s *Storage) UpdateCryptoKeyVersion(versionName string, state kmspb.CryptoK
 
 // DestroyCryptoKeyVersion schedules a crypto key version for destruction
 func (s *Storage) DestroyCryptoKeyVersion(versionName string) (*kmspb.CryptoKeyVersion, error) {
-	s.mu.Lock()
+	s.lock()
 	defer s.mu.Unlock()
 
 	for _, keyring := range s.keyrings {
@@ -644,32 +626,21 @@ func (s *Storage) DestroyCryptoKeyVersion(versionName string) (*kmspb.CryptoKeyV
 
 				// Idempotent: if already DESTROY_SCHEDULED, return as-is
 				if version.State == kmspb.CryptoKeyVersion_DESTROY_SCHEDULED {
-					return &kmspb.CryptoKeyVersion{
-						Name:            version.Name,
-						State:           version.State,
-						CreateTime:      timestamppb.New(version.CreateTime),
-						Algorithm:       version.Algorithm,
-						ProtectionLevel: kmspb.ProtectionLevel_SOFTWARE,
-						GenerateTime:    timestamppb.New(version.CreateTime),
-						DestroyTime:     timestamppb.New(version.DestroyTime),
-					}, nil
+					return versionToProto(version), nil
 				}
 
-				// Schedule destruction
-				version.DestroyTime = time.Now().Add(30 * 24 * time.Hour)
+				// Schedule destruction after the key's destroy scheduled duration.
+				duration := defaultDestroyScheduledDuration
+				if cryptoKey.DestroyScheduledDuration != nil {
+					duration = cryptoKey.DestroyScheduledDuration.AsDuration()
+				}
+				version.DestroyTime = s.clock().Add(duration)
 				version.State = kmspb.CryptoKeyVersion_DESTROY_SCHEDULED
+				s.scheduleExpiryLocked(version.DestroyTime)
 				if err := s.persistLocked(); err != nil {
 					return nil, err
 				}
-				return &kmspb.CryptoKeyVersion{
-					Name:            version.Name,
-					State:           version.State,
-					CreateTime:      timestamppb.New(version.CreateTime),
-					Algorithm:       version.Algorithm,
-					ProtectionLevel: kmspb.ProtectionLevel_SOFTWARE,
-					GenerateTime:    timestamppb.New(version.CreateTime),
-					DestroyTime:     timestamppb.New(version.DestroyTime),
-				}, nil
+				return versionToProto(version), nil
 			}
 		}
 	}
@@ -679,7 +650,7 @@ func (s *Storage) DestroyCryptoKeyVersion(versionName string) (*kmspb.CryptoKeyV
 
 // RestoreCryptoKeyVersion restores a DESTROY_SCHEDULED version to DISABLED state
 func (s *Storage) RestoreCryptoKeyVersion(versionName string) (*kmspb.CryptoKeyVersion, error) {
-	s.mu.Lock()
+	s.lock()
 	defer s.mu.Unlock()
 
 	for _, keyring := range s.keyrings {
@@ -690,17 +661,11 @@ func (s *Storage) RestoreCryptoKeyVersion(versionName string) (*kmspb.CryptoKeyV
 				}
 
 				version.State = kmspb.CryptoKeyVersion_DISABLED
+				version.DestroyTime = time.Time{}
 				if err := s.persistLocked(); err != nil {
 					return nil, err
 				}
-				return &kmspb.CryptoKeyVersion{
-					Name:            version.Name,
-					State:           version.State,
-					CreateTime:      timestamppb.New(version.CreateTime),
-					Algorithm:       version.Algorithm,
-					ProtectionLevel: kmspb.ProtectionLevel_SOFTWARE,
-					GenerateTime:    timestamppb.New(version.CreateTime),
-				}, nil
+				return versionToProto(version), nil
 			}
 		}
 	}
@@ -710,7 +675,7 @@ func (s *Storage) RestoreCryptoKeyVersion(versionName string) (*kmspb.CryptoKeyV
 
 // UpdateCryptoKey updates metadata of a crypto key using a field mask
 func (s *Storage) UpdateCryptoKey(keyName string, key *kmspb.CryptoKey, mask *fieldmaskpb.FieldMask) (*kmspb.CryptoKey, error) {
-	s.mu.Lock()
+	s.lock()
 	defer s.mu.Unlock()
 
 	var cryptoKey *StoredCryptoKey
@@ -737,7 +702,8 @@ func (s *Storage) UpdateCryptoKey(keyName string, key *kmspb.CryptoKey, mask *fi
 			case "version_template":
 				cryptoKey.VersionTemplate = key.VersionTemplate
 			case "destroy_scheduled_duration":
-				cryptoKey.DestroyScheduledDuration = key.DestroyScheduledDuration
+				// Cloud KMS sets it only at creation.
+				return nil, &ErrInvalidArgument{Message: "crypto_key.destroy_scheduled_duration is immutable; it can only be set when the key is created"}
 				// Unrecognised paths are silently ignored
 			}
 		}
@@ -756,17 +722,10 @@ func (s *Storage) UpdateCryptoKey(keyName string, key *kmspb.CryptoKey, mask *fi
 // primary is the primary StoredCryptoKeyVersion to embed.
 func storedKeyToProto(ck *StoredCryptoKey, primary *StoredCryptoKeyVersion) *kmspb.CryptoKey {
 	proto := &kmspb.CryptoKey{
-		Name:       ck.Name,
-		CreateTime: timestamppb.New(ck.CreateTime),
-		Purpose:    ck.Purpose,
-		Primary: &kmspb.CryptoKeyVersion{
-			Name:            primary.Name,
-			State:           primary.State,
-			CreateTime:      timestamppb.New(primary.CreateTime),
-			Algorithm:       primary.Algorithm,
-			ProtectionLevel: kmspb.ProtectionLevel_SOFTWARE,
-			GenerateTime:    timestamppb.New(primary.CreateTime),
-		},
+		Name:                     ck.Name,
+		CreateTime:               timestamppb.New(ck.CreateTime),
+		Purpose:                  ck.Purpose,
+		Primary:                  versionToProto(primary),
 		VersionTemplate:          ck.VersionTemplate,
 		Labels:                   ck.Labels,
 		NextRotationTime:         ck.NextRotationTime,
@@ -782,7 +741,7 @@ func storedKeyToProto(ck *StoredCryptoKey, primary *StoredCryptoKeyVersion) *kms
 
 // Clear removes all stored data (for testing)
 func (s *Storage) Clear() {
-	s.mu.Lock()
+	s.lock()
 	defer s.mu.Unlock()
 	s.keyrings = make(map[string]*StoredKeyRing)
 }

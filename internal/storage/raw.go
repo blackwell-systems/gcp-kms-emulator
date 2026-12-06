@@ -14,7 +14,7 @@ import (
 // without envelope wrapping. Returns the sealed ciphertext, the initialization vector (nonce),
 // the GCM authentication tag length, and any error.
 func (s *Storage) RawEncrypt(versionName string, plaintext []byte, aad []byte) (ciphertext []byte, iv []byte, tagLen int32, err error) {
-	s.mu.RLock()
+	s.rlock()
 	defer s.mu.RUnlock()
 
 	cryptoKey, version := s.findKeyAndVersion(versionName)
@@ -55,7 +55,7 @@ func (s *Storage) RawEncrypt(versionName string, plaintext []byte, aad []byte) (
 // RawDecrypt performs AES-GCM decryption using a specific key version's symmetric key,
 // without envelope wrapping.
 func (s *Storage) RawDecrypt(versionName string, ciphertext []byte, iv []byte, aad []byte) ([]byte, error) {
-	s.mu.RLock()
+	s.rlock()
 	defer s.mu.RUnlock()
 
 	cryptoKey, version := s.findKeyAndVersion(versionName)

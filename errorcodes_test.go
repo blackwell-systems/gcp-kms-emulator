@@ -234,3 +234,13 @@ func TestMacVerify_SuccessIntegrityMirrorsSuccess(t *testing.T) {
 		}
 	}
 }
+
+func TestErrorCodes_AsymmetricDecrypt_InvalidCiphertext(t *testing.T) {
+	client, ring := pqcSetup(t, "asym-decrypt-errors")
+	key := createPQCKey(t, client, ring, kmspb.CryptoKey_ASYMMETRIC_DECRYPT, kmspb.CryptoKeyVersion_RSA_DECRYPT_OAEP_2048_SHA256)
+	_, err := client.AsymmetricDecrypt(context.Background(), &kmspb.AsymmetricDecryptRequest{Name: key.Primary.Name, Ciphertext: []byte("not a ciphertext")})
+	requireCode(t, err, codes.InvalidArgument)
+	if !strings.Contains(err.Error(), "Decryption failed: the ciphertext is invalid.") {
+		t.Errorf("message = %v, want the Cloud KMS wording", err)
+	}
+}

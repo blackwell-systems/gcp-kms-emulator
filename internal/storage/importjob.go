@@ -56,7 +56,7 @@ func (s *Storage) CreateImportJob(keyringName, importJobID string, importMethod 
 		Bytes: pubDER,
 	}))
 
-	s.mu.Lock()
+	s.lock()
 	defer s.mu.Unlock()
 
 	keyring, exists := s.keyrings[keyringName]
@@ -98,7 +98,7 @@ func (s *Storage) CreateImportJob(keyringName, importJobID string, importMethod 
 
 // GetImportJob retrieves an import job by its full resource name.
 func (s *Storage) GetImportJob(name string) (*StoredImportJob, error) {
-	s.mu.RLock()
+	s.rlock()
 	defer s.mu.RUnlock()
 
 	for _, keyring := range s.keyrings {
@@ -114,7 +114,7 @@ func (s *Storage) GetImportJob(name string) (*StoredImportJob, error) {
 
 // ListImportJobs lists all import jobs in a keyring with pagination.
 func (s *Storage) ListImportJobs(keyringName string, pageSize int32, pageToken string) ([]*StoredImportJob, string, error) {
-	s.mu.RLock()
+	s.rlock()
 	defer s.mu.RUnlock()
 
 	keyring, exists := s.keyrings[keyringName]
@@ -135,7 +135,7 @@ func (s *Storage) ListImportJobs(keyringName string, pageSize int32, pageToken s
 // The wrappedKey is unwrapped with the import job's private key, in the
 // format the job's import method names (see unwrapImportedKey).
 func (s *Storage) ImportCryptoKeyVersion(keyName string, algorithm int32, importJobName string, wrappedKey []byte) (*StoredCryptoKeyVersion, error) {
-	s.mu.Lock()
+	s.lock()
 	defer s.mu.Unlock()
 
 	// Find the crypto key
