@@ -1,8 +1,12 @@
 # GCP KMS Emulator
 
+<p align="center">
+  <img src="assets/social-preview.png" alt="GCP KMS Emulator: a local emulator for Cloud KMS development and testing, with post-quantum support" width="820">
+</p>
+
 [![Blackwell Systems](https://raw.githubusercontent.com/blackwell-systems/blackwell-docs-theme/main/badge-trademark.svg)](https://github.com/blackwell-systems)
 [![Go Reference](https://pkg.go.dev/badge/github.com/blackwell-systems/gcp-kms-emulator.svg)](https://pkg.go.dev/github.com/blackwell-systems/gcp-kms-emulator)
-[![Go Version](https://img.shields.io/badge/go-1.25+-blue.svg)](https://go.dev/)
+[![Go Version](https://img.shields.io/badge/go-1.27+-blue.svg)](https://go.dev/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 > **IAM-enforced KMS emulator** — Test encryption AND permissions locally, fail like production would.
