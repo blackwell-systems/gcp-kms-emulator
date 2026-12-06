@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-06
+
 ### Added
 
 - Post-quantum key encapsulation: `ML_KEM_768` and `ML_KEM_1024` keys with the `KEY_ENCAPSULATION` purpose, and the `Decapsulate` method (previously `UNIMPLEMENTED`), over gRPC and REST, with CRC32C integrity fields
@@ -36,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Requires Go 1.27 (for `crypto/mldsa`); the Docker build image is now `golang:1.27-alpine`
 - `cloud.google.com/go/kms` upgraded from v1.27.0 to v1.37.0, which adds `Digest.external_mu`; this also upgrades `google.golang.org/grpc` to v1.84.0
 - `CreateImportJob` rejects the quantum-safe import methods (`HPKE_KEM_ML_KEM_768_HKDF_SHA256_AES_256_GCM`, `HPKE_KEM_ML_KEM_1024_HKDF_SHA256_AES_256_GCM`, `HPKE_KEM_XWING_HKDF_SHA256_AES_256_GCM`) with `UNIMPLEMENTED`. The upgraded SDK makes them selectable, and the emulator would otherwise have issued an RSA wrapping key labelled with the HPKE method.
-- Creating a key or version whose algorithm its purpose cannot use (an ML-KEM algorithm outside `KEY_ENCAPSULATION`, an ML-DSA algorithm outside `ASYMMETRIC_SIGN`, or a `KEY_ENCAPSULATION` key with a non-ML-KEM algorithm) returns `INVALID_ARGUMENT`
+- Creating a key or version whose algorithm its purpose cannot use (an ML-KEM or X-Wing algorithm outside `KEY_ENCAPSULATION`, an ML-DSA or SLH-DSA algorithm outside `ASYMMETRIC_SIGN`, or a `KEY_ENCAPSULATION` key with a non-KEM algorithm) returns `INVALID_ARGUMENT`
 
 ## [0.10.2] - 2026-11-03
 
@@ -259,6 +261,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - No authentication by design (testing-only emulator)
 - XOR encryption (not cryptographically secure - for testing only)
 
-[Unreleased]: https://github.com/blackwell-systems/gcp-kms-emulator/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/blackwell-systems/gcp-kms-emulator/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/blackwell-systems/gcp-kms-emulator/compare/v0.10.2...v0.11.0
 [0.2.0]: https://github.com/blackwell-systems/gcp-kms-emulator/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/blackwell-systems/gcp-kms-emulator/releases/tag/v0.1.0
