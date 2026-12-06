@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-06
+
+IAM enforcement now checks the permission names Cloud KMS documents, and scheduled destruction completes. **Read Breaking changes before upgrading; IAM-enforced setups need gcp-iam-emulator v0.11.0.**
+
 ### Breaking changes
 
 1. **IAM enforcement checks the permission names Cloud KMS documents.** Seven methods checked names that Cloud KMS doesn't use:
@@ -322,7 +326,8 @@ Post-quantum keys (ML-KEM, X-Wing, ML-DSA, SLH-DSA) and key import that matches 
 - No authentication by design (testing-only emulator)
 - XOR encryption (not cryptographically secure - for testing only)
 
-[Unreleased]: https://github.com/blackwell-systems/gcp-kms-emulator/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/blackwell-systems/gcp-kms-emulator/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/blackwell-systems/gcp-kms-emulator/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/blackwell-systems/gcp-kms-emulator/compare/v0.10.2...v0.11.0
 [0.2.0]: https://github.com/blackwell-systems/gcp-kms-emulator/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/blackwell-systems/gcp-kms-emulator/releases/tag/v0.1.0

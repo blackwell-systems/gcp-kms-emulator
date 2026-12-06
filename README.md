@@ -36,7 +36,7 @@ docker run -p 9090:9090 -p 8080:8080 ghcr.io/blackwell-systems/gcp-kms-emulator-
 | `ghcr.io/blackwell-systems/gcp-kms-emulator-rest` | REST | 8080 |
 | `ghcr.io/blackwell-systems/gcp-kms-emulator-dual` | gRPC and REST | 9090, 8080 |
 
-Images are tagged `latest` and by version (`0.11.0`, `0.11`, `0`). Pin a version in CI.
+Images are tagged `latest` and by version (`0.12.0`, `0.12`, `0`). Pin a version in CI.
 
 Or with Go 1.27 or later:
 
@@ -282,7 +282,7 @@ GitHub Actions:
 ```yaml
 services:
   gcp-kms:
-    image: ghcr.io/blackwell-systems/gcp-kms-emulator-dual:0.11.0
+    image: ghcr.io/blackwell-systems/gcp-kms-emulator-dual:0.12.0
     ports:
       - 9090:9090
       - 8080:8080
